@@ -81,6 +81,10 @@ class AdminInvoiceApiController extends Controller
             // nothing to open. It is our own signed route, which mints the Stripe-hosted
             // page on click - card numbers still never reach this server.
             'card_link' => (! $cards && $inv->billTo) ? $this->safeCardLink($inv->billTo) : null,
+            // Surfaced because it silently changes what happens to an unpaid invoice:
+            // this site is never cut off, so the operator must be able to SEE that from
+            // the invoice rather than discover it by wondering why nothing happened.
+            'never_restrict' => (bool) ($inv->agent?->settings?->billing_never_restrict),
         ]);
     }
 

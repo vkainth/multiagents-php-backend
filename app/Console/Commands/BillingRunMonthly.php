@@ -176,6 +176,37 @@ class BillingRunMonthly extends Command
 
             if ($age > $grace) {
                 $settings = $invoice->agent?->settings;
+
+                // Some accounts are never cut off, by explicit commercial decision -
+                // Randy was told he would keep getting reminders but would not lose his
+                // leads. The invoice must not go QUIET in exchange: past the grace period
+                // the ladder has no rungs left, so without this the balance would simply
+                // sit there unmentioned by anyone, which is how an unpaid invoice becomes
+                // an unrecoverable one. Chase weekly instead, indefinitely.
+                if ($settings && $settings->billing_never_restrict) {
+                    if ($age === $grace + 1) {
+                        $this->warn("  {$invoice->invoice_number}: unpaid {$age}d - restriction disabled for this site, chasing weekly");
+                        if (! $dry) {
+                            $this->alertOperator($invoice, "Unpaid {$age} days. Restriction is disabled for this site, so nothing has been withheld - reminders continue weekly.");
+                        }
+                    }
+
+                    if ($age % 7 !== 0) {
+                        continue;
+                    }
+
+                    $this->line("  {$invoice->invoice_number}: weekly chase (day {$age}, no restriction)");
+
+                    if (! $dry) {
+                        $this->attemptCharge($invoice, $stripe, $pdf);
+                        if (! $invoice->refresh()->isPaid()) {
+                            $this->sendReminder($invoice, $stripe, $pdf, $age);
+                        }
+                    }
+
+                    continue;
+                }
+
                 if ($settings && ! $settings->billing_restricted_at) {
                     $this->warn("  {$invoice->invoice_number}: unpaid {$age}d — restricting site (leads withheld, admin read-only)");
                     if (! $dry) {
@@ -364,7 +395,13 @@ class BillingRunMonthly extends Command
             $hasCard = $payer ? $stripe->hasCard($payer) : false;
             $payUrl  = (! $hasCard && $payer) ? $stripe->cardLinkFor($payer) : null;
 
-            $daysLeft = max(0, $grace - $age);
+            // Never threaten a consequence this account is exempt from. The sentence
+            // below promises to hold enquiries; on a never-restrict site that will not
+            // happen, and a warning the sender has already decided not to act on trains
+            // the recipient to ignore the next one.
+            $neverRestrict = (bool) ($invoice->agent?->settings?->billing_never_restrict);
+
+            $daysLeft = $neverRestrict ? 0 : max(0, $grace - $age);
             $company  = $invoice->company_name ?: config('invoicing.company_name');
 
             $body = "A reminder that invoice {$invoice->invoice_number} is still outstanding.\n\n"
