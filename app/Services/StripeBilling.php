@@ -203,11 +203,33 @@ class StripeBilling
      */
     public function cardLinkFor(Agent $agent, int $validDays = 45): string
     {
-        return \Illuminate\Support\Facades\URL::temporarySignedRoute(
-            'billing.card.add',
-            now()->addDays($validDays),
-            ['agent' => $agent->id],
-        );
+        // Pinned to the canonical app URL rather than the incoming request's host.
+        // Invoice emails were generated from the CLI, where the root is app.url, so they
+        // carried a working link. The same code reached from a WEB request - the admin
+        // panel, which calls this backend at http://127.0.0.1:8082 - would bake that
+        // internal host into the link: unopenable from outside this server, and invalid
+        // even if rewritten, because the signature covers the whole URL including host.
+        // The SCHEME needs forcing too, not just the host: it is taken from the incoming
+        // request, and internal admin calls arrive over plain http. That produced
+        // http://website.pixilink.com/... - right host, wrong scheme, and since the
+        // signature is computed over the whole URL it would have failed validation the
+        // moment the visitor's browser upgraded it to https.
+        $root = (string) config('app.url');
+
+        $urls = app(\Illuminate\Routing\UrlGenerator::class);
+        $urls->forceRootUrl($root);
+        $urls->forceScheme(parse_url($root, PHP_URL_SCHEME) ?: 'https');
+
+        try {
+            return $urls->temporarySignedRoute(
+                'billing.card.add',
+                now()->addDays($validDays),
+                ['agent' => $agent->id],
+            );
+        } finally {
+            $urls->forceRootUrl(null);
+            $urls->forceScheme(null);
+        }
     }
 
     /** Void an invoice raised in Stripe before this system existed. */

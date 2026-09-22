@@ -187,11 +187,26 @@ class BillingRunMonthly extends Command
                 continue;
             }
 
-            if (! in_array($age, $retryDays, true)) {
+            // The due date is itself a charge day whenever it falls AFTER the day the
+            // invoice was issued. Randy asked to pay one invoice now and the other on
+            // 22 October; with retry days of 3 and 7 the first attempt would otherwise
+            // have been the 25th — three days after the date he agreed to, and after a
+            // silent gap in which nothing at all happens.
+            //
+            // Not applied when due_date equals issue_date: there the charge was already
+            // attempted at issue time in this same run, and repeating it here would
+            // double both the operator alert and the customer's decline email.
+            $dueAfterIssue = $invoice->issue_date
+                && $invoice->due_date
+                && $invoice->due_date->startOfDay()->gt($invoice->issue_date->startOfDay());
+
+            $attemptDays = $dueAfterIssue ? array_merge([0], $retryDays) : $retryDays;
+
+            if (! in_array($age, $attemptDays, true)) {
                 continue;
             }
 
-            $this->line("  {$invoice->invoice_number}: retry (day {$age})");
+            $this->line("  {$invoice->invoice_number}: " . ($age === 0 ? 'due today — charging' : "retry (day {$age})"));
 
             if (! $dry) {
                 $this->attemptCharge($invoice, $stripe, $pdf);
@@ -199,7 +214,10 @@ class BillingRunMonthly extends Command
                 // Deliberate, dated follow-up — the only reminders anyone receives.
                 // Sent after the retry so a card that has since been added results in a
                 // receipt rather than a chase.
-                if (! $invoice->refresh()->isPaid()) {
+                //
+                // Never on day 0: that is the scheduled payment date, not a late one, and
+                // a failed charge there already emails the customer from attemptCharge().
+                if ($age > 0 && ! $invoice->refresh()->isPaid()) {
                     $this->sendReminder($invoice, $stripe, $pdf, $age);
                 }
             }

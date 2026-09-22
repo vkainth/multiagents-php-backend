@@ -56,6 +56,8 @@ class AdminInvoiceApiController extends Controller
         $inv = Invoice::with(['lines', 'agent.settings', 'billTo.settings'])->find($id);
         if (! $inv) return response()->json(['error' => 'Not found'], 404);
 
+        $cards = $inv->billTo ? $this->stripe->listCards($inv->billTo) : [];
+
         return response()->json([
             'invoice' => $this->shape($inv) + [
                 'lines' => $inv->lines->map(fn ($l) => [
@@ -72,8 +74,24 @@ class AdminInvoiceApiController extends Controller
                 'void_reason'   => $inv->void_reason,
                 'notes'         => $inv->notes,
             ],
-            'cards' => $inv->billTo ? $this->stripe->listCards($inv->billTo) : [],
+            'cards' => $cards,
+            // Offered only when there is no card, because without it the operator has no
+            // way to GET one: the self-serve link exists solely inside an invoice email,
+            // so a client who says "just put my card on file" leaves the operator with
+            // nothing to open. It is our own signed route, which mints the Stripe-hosted
+            // page on click - card numbers still never reach this server.
+            'card_link' => (! $cards && $inv->billTo) ? $this->safeCardLink($inv->billTo) : null,
         ]);
+    }
+
+    /** A Stripe outage must not take the invoice page down with it. */
+    private function safeCardLink(Agent $agent): ?string
+    {
+        try {
+            return $this->stripe->cardLinkFor($agent);
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     private function shape(Invoice $i): array
@@ -152,6 +170,41 @@ class AdminInvoiceApiController extends Controller
                         'charge'         => $intent['latest_charge'] ?? null,
                         'payment_method' => 'card',
                     ]);
+                    break;
+
+                // Agreed payment terms, not a rewrite of the document. The number, the
+                // lines and the total are untouched; only the date the money is taken
+                // moves. Everything downstream keys off due_date - the daily run will not
+                // charge before it, and the dunning clock starts from it - so this one
+                // field is the whole mechanism for "pay this one on the 22nd".
+                //
+                // The client's emailed PDF still shows the old date, so re-send after
+                // moving it if they need a document that matches.
+                case 'reschedule':
+                    if ($inv->status !== 'open') {
+                        return response()->json(['error' => 'Only an open invoice can be rescheduled'], 422);
+                    }
+
+                    $raw = (string) $req->input('due_date', '');
+                    if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw)) {
+                        return response()->json(['error' => 'Due date must be YYYY-MM-DD'], 422);
+                    }
+
+                    $due = Carbon::parse($raw)->startOfDay();
+
+                    if ($inv->issue_date && $due->lt($inv->issue_date->startOfDay())) {
+                        return response()->json(['error' => 'Due date cannot be before the issue date'], 422);
+                    }
+                    if ($due->gt(Carbon::now()->addYear())) {
+                        return response()->json(['error' => 'Due date is more than a year out'], 422);
+                    }
+
+                    $was = $inv->due_date ? $inv->due_date->toDateString() : 'unset';
+                    $inv->due_date = $due;
+                    $inv->notes = trim(($inv->notes ? $inv->notes . "\n" : '')
+                        . 'Due date moved ' . $was . ' -> ' . $due->toDateString()
+                        . ' on ' . Carbon::now()->toDateString() . ' (agreed with client).');
+                    $inv->save();
                     break;
 
                 case 'send':
