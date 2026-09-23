@@ -407,10 +407,20 @@ $statReportSchema = [
     @if($marketCondition['label'] && $city && ($marketCondition['avg_sold_30d'] || $marketCondition['avg_dom'] || $marketCondition['absorption_rate']))
     @php
     $_trendNarParts = [];
+    // Resolved BEFORE the strings below, not inside them. PHP's complex
+    // interpolation - the {$...} form - accepts only variable access: a property,
+    // an array index, a method call. An operator like ?? inside the braces is a
+    // PARSE error, and a parse error anywhere in a compiled view kills the whole
+    // view, so every /market-stats page returned a 500 regardless of which branch
+    // would have run. Both variables are in fact always set here (the @if above is
+    // a subset of the one that defines them); the fallbacks are kept only so this
+    // cannot break again if those conditions ever drift apart.
+    $_typeNar  = $_typeStr2  ?? 'home';
+    $_placeNar = $_placeStr2 ?? $city;
     if ($mc['avg_sold_30d'] && $mc['avg_sold_90d'] && $mc['price_trend'] != 0) {
-        $_trendNarParts[] = "The average {$_typeStr2 ?? 'home'} price in {$_placeStr2 ?? $city} over the last 30 days is <strong>\$" . number_format($mc['avg_sold_30d']) . "</strong> — " . ($mc['price_trend'] > 0 ? '<strong style="color:#27ae60">+' : '<strong style="color:#c0392b">') . $_trendAbs . "%</strong> compared to the prior 90-day average of \$" . number_format($mc['avg_sold_90d']) . ", indicating prices are <strong>{$_trendDir}</strong> as of {$mo}";
+        $_trendNarParts[] = "The average {$_typeNar} price in {$_placeNar} over the last 30 days is <strong>\$" . number_format($mc['avg_sold_30d']) . "</strong> — " . ($mc['price_trend'] > 0 ? '<strong style="color:#27ae60">+' : '<strong style="color:#c0392b">') . $_trendAbs . "%</strong> compared to the prior 90-day average of \$" . number_format($mc['avg_sold_90d']) . ", indicating prices are <strong>{$_trendDir}</strong> as of {$mo}";
     } elseif ($mc['avg_sold_30d']) {
-        $_trendNarParts[] = "The average {$_typeStr2 ?? 'home'} price in {$_placeStr2 ?? $city} over the last 30 days is <strong>\$" . number_format($mc['avg_sold_30d']) . "</strong> as of {$mo}";
+        $_trendNarParts[] = "The average {$_typeNar} price in {$_placeNar} over the last 30 days is <strong>\$" . number_format($mc['avg_sold_30d']) . "</strong> as of {$mo}";
     }
     if ($mc['avg_dom']) {
         $_trendNarParts[] = "properties are selling in an average of <strong>{$mc['avg_dom']} days</strong> on market";
