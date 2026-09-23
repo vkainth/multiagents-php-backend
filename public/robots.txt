@@ -90,6 +90,13 @@ Disallow: /building_stats_json
 Disallow: /building_sold_listings
 Disallow: /building_active_listings
 Disallow: /building-ratings/
+# TEMPORARY (2026-09-22) - /market-stats/ became crawlable again with today's fix,
+# but a cold render of one of these pages costs 12-30s of a PHP worker and the
+# sitemap advertises 1,891 of them. Crawling at that cost saturated the FPM pool and
+# took the internal API down with it, which affects every agent site on this server.
+# A 30-second page does not rank, so nothing is lost by holding crawlers off until
+# the page is optimised. REMOVE BOTH Disallow: /market-stats/ LINES once it is.
+Disallow: /market-stats/
 
 User-agent: GoogleOther
 Allow: /building/
@@ -107,6 +114,7 @@ Disallow: /building_stats_json
 Disallow: /building_sold_listings
 Disallow: /building_active_listings
 Disallow: /building-ratings/
+Disallow: /market-stats/
 
 Sitemap: https://www.bccondosandhomes.com/sitemap.xml
 Sitemap: https://www.bccondosandhomes.com/sitemap-reports.xml

@@ -2239,6 +2239,28 @@ class AgentDataController extends Controller
         $agent = Agent::with(['territories', 'settings'])->where('slug', $slug)->first();
         if (! $agent) return response()->json(['error' => 'Agent not found'], 404);
 
+        // CACHED because this is on the hot path for EVERY page. The footer builds its
+        // neighbourhood links from real slugs, so the layout calls this on each render,
+        // and each ISR revalidation across four sites re-ran two unindexed aggregates
+        // over the whole listings table. At 10s+ apiece they occupied every PHP-FPM
+        // worker, the FastCGI bridge queued until it hit its connection limit, and the
+        // internal API - which every page render depends on - went to 502. Counts that
+        // are up to 30 minutes stale cost nothing; an API that falls over costs the
+        // whole platform.
+        // The ARRAY is cached, not the response object: a JsonResponse is not safely
+        // serialisable into the file cache.
+        $payload = Cache::remember(
+            'nbhd_v1_' . $slug,
+            1800,
+            fn () => $this->buildNeighbourhoods($agent)->getData(true),
+        );
+
+        return response()->json($payload);
+    }
+
+    private function buildNeighbourhoods(Agent $agent): JsonResponse
+    {
+
         $cities = $agent->territories->pluck('city')->filter()->unique()->values()->toArray();
         if (empty($cities)) return response()->json([]);
 
