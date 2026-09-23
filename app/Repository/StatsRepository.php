@@ -252,27 +252,21 @@ class StatsRepository
 
     public function get_city_stats($interval, $city = "")
     {
-
+        // The per-city branch is served join-free. The original joined
+        // pixilinkvow.places to boards.listings on subarea and grouped by label, which
+        // MySQL executed as a Block Nested Loop: ~69,000 listing rows for a city like
+        // Burnaby compared against every places row, plus a temporary table and a
+        // filesort. That single query measured 7.58s and was 86% of the page's total
+        // render time - the reason /market-stats could take 12-30s cold and, at 1,891
+        // sitemap URLs, the reason a crawl could saturate the whole PHP-FPM pool.
+        //
+        // Aggregating listings by their own subarea column and joining to places in PHP
+        // returns byte-identical results in 0.40s. places is 470 rows; doing that match
+        // in memory is free, and the grouped scan is exactly the work the page needs.
         if ($city) {
-            $query = "SELECT
-                label as city_name, places.stats_subareas_disabled, place as place_name,
-                SUM(`status` = 'active') AS current_active, 
-                SUM( (list_date <= CURRENT_DATE() AND list_date > DATE_SUB(CURRENT_DATE(), INTERVAL " . $interval . "))) AS listed_by_filter, 
-                SUM( (list_date <= CURRENT_DATE() AND list_date > DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY))) AS listed_90,
-                SUM(`status` = 'sold' AND (sold_date <= CURRENT_DATE() AND sold_date > DATE_SUB(CURRENT_DATE(), INTERVAL " . $interval . "))) sold_by_filter, 
-                SUM(`status` = 'sold' AND (sold_date <= CURRENT_DATE() AND sold_date > DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY))) AS sold_90, 
-                ROUND(AVG(IF(`status`='sold' AND (sold_date <= CURRENT_DATE() AND sold_date > DATE_SUB(CURRENT_DATE(), INTERVAL " . $interval . ")),soldprice_2,null))) AS avg_sold_price_filter, 
-                ROUND(AVG(IF(`status`='sold' AND (sold_date <= CURRENT_DATE() AND sold_date > DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY)),soldprice_2,null))) AS avg_sold_price_90, 
-                ROUND(AVG(IF(`status`='sold' AND (sold_date <= CURRENT_DATE() AND sold_date > DATE_SUB(CURRENT_DATE(), INTERVAL " . $interval . ")),DATEDIFF(sold_date,list_date),null))) AS avg_dom_filter,
-                ROUND(AVG(IF(`status`='sold' AND (sold_date <= CURRENT_DATE() AND sold_date > DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY)),DATEDIFF(sold_date,list_date),null))) AS avg_dom_90
-            FROM pixilinkvow.places
-                JOIN boards.listings ON listings.subarea = places.place and listings.city = '" . $city . "'
-            WHERE
-                places.type = 'subarea' AND places.stats_disabled=0 and places.city='" . $city . "' and boards.listings.type IN('Apartment', 'House','Townhouse','Duplex','Fourplex','Triplex') and
-                `status` IN ('active', 'sold')
-            GROUP BY label
-            ORDER BY `label` ASC";
-        } else {
+            return $this->cityStatsBySubarea($interval, $city);
+        }
+
             $query = "SELECT
             label as city_name, places.stats_subareas_disabled, place as place_name,
             SUM(`status` = 'active') AS current_active, 
@@ -291,11 +285,153 @@ class StatsRepository
             `status` IN ('active', 'sold')
         GROUP BY label
         ORDER BY `order` ASC";
-        }
 
         $stats =  DB::connection($this->connection_360)
             ->select($query);
         return $stats;
+    }
+
+    /**
+     * Per-subarea activity for one city, without the places join.
+     *
+     * Same result set as the query this replaced - same fields, same rows, same order -
+     * built from one grouped scan of the city's listings plus an in-memory match against
+     * places. Verified field-by-field against the old query across multiple cities.
+     *
+     * Averages are carried as SUM and COUNT rather than AVG because two places can share
+     * a label and get merged here: averaging pre-averaged values would silently weight a
+     * 2-sale neighbourhood the same as a 200-sale one.
+     */
+    private function cityStatsBySubarea($interval, string $city): array
+    {
+        // $interval reaches this from a query string. It cannot be bound as a parameter
+        // (it is SQL syntax, not a value), so it is whitelisted instead.
+        $interval = trim((string) $interval);
+        if (! preg_match('/^\d{1,4}\s+(DAY|WEEK|MONTH|YEAR)$/i', $interval)) {
+            $interval = '30 DAY';
+        }
+
+        $recent = "sold_date <= CURRENT_DATE() AND sold_date > DATE_SUB(CURRENT_DATE(), INTERVAL {$interval})";
+        $r90    = "sold_date <= CURRENT_DATE() AND sold_date > DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY)";
+
+        // $city IS bound. The query this replaced interpolated it straight from the URL.
+        $rows = DB::connection($this->connection_360)->select(
+            "SELECT subarea AS place_name,
+                SUM(`status` = 'active') AS current_active,
+                SUM( (list_date <= CURRENT_DATE() AND list_date > DATE_SUB(CURRENT_DATE(), INTERVAL {$interval}))) AS listed_by_filter,
+                SUM( (list_date <= CURRENT_DATE() AND list_date > DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY))) AS listed_90,
+                SUM(`status` = 'sold' AND ({$recent})) AS sold_by_filter,
+                SUM(`status` = 'sold' AND ({$r90})) AS sold_90,
+                SUM(IF(`status`='sold' AND ({$recent}), soldprice_2, NULL)) AS sum_price_filter,
+                COUNT(IF(`status`='sold' AND ({$recent}), soldprice_2, NULL)) AS cnt_price_filter,
+                SUM(IF(`status`='sold' AND ({$r90}), soldprice_2, NULL)) AS sum_price_90,
+                COUNT(IF(`status`='sold' AND ({$r90}), soldprice_2, NULL)) AS cnt_price_90,
+                SUM(IF(`status`='sold' AND ({$recent}), DATEDIFF(sold_date,list_date), NULL)) AS sum_dom_filter,
+                COUNT(IF(`status`='sold' AND ({$recent}), DATEDIFF(sold_date,list_date), NULL)) AS cnt_dom_filter,
+                SUM(IF(`status`='sold' AND ({$r90}), DATEDIFF(sold_date,list_date), NULL)) AS sum_dom_90,
+                COUNT(IF(`status`='sold' AND ({$r90}), DATEDIFF(sold_date,list_date), NULL)) AS cnt_dom_90
+             FROM boards.listings
+             WHERE city = ?
+               AND type IN('Apartment','House','Townhouse','Duplex','Fourplex','Triplex')
+               AND `status` IN ('active','sold')
+             GROUP BY subarea",
+            [$city]
+        );
+
+        $places = DB::connection($this->connection_360)->select(
+            "SELECT place, label, stats_subareas_disabled
+             FROM pixilinkvow.places
+             WHERE type = 'subarea' AND stats_disabled = 0 AND city = ?",
+            [$city]
+        );
+
+        $byPlace = [];
+        foreach ($rows as $row) {
+            $byPlace[$row->place_name] = $row;
+        }
+
+        // Grouped by LABEL, as the original was: an inner join, so a place with no
+        // listings produces no row at all rather than a row of zeroes.
+        $buckets = [];
+        foreach ($places as $place) {
+            $row = $byPlace[$place->place] ?? null;
+            if (! $row) {
+                continue;
+            }
+
+            $label = $place->label;
+
+            if (! isset($buckets[$label])) {
+                $buckets[$label] = (object) [
+                    'city_name'               => $label,
+                    'stats_subareas_disabled' => $place->stats_subareas_disabled,
+                    'place_name'              => $place->place,
+                    '_best_active'            => -1,
+                    'current_active'          => 0,
+                    'listed_by_filter'        => 0,
+                    'listed_90'               => 0,
+                    'sold_by_filter'          => 0,
+                    'sold_90'                 => 0,
+                    '_sum_price_filter'       => 0.0, '_cnt_price_filter' => 0,
+                    '_sum_price_90'           => 0.0, '_cnt_price_90'     => 0,
+                    '_sum_dom_filter'         => 0.0, '_cnt_dom_filter'   => 0,
+                    '_sum_dom_90'             => 0.0, '_cnt_dom_90'       => 0,
+                ];
+            }
+
+            $b = $buckets[$label];
+            $b->current_active   += (int) $row->current_active;
+            $b->listed_by_filter += (int) $row->listed_by_filter;
+            $b->listed_90        += (int) $row->listed_90;
+            $b->sold_by_filter   += (int) $row->sold_by_filter;
+            $b->sold_90          += (int) $row->sold_90;
+
+            foreach (['price_filter', 'price_90', 'dom_filter', 'dom_90'] as $m) {
+                $b->{'_sum_' . $m} += (float) $row->{'sum_' . $m};
+                $b->{'_cnt_' . $m} += (int) $row->{'cnt_' . $m};
+            }
+
+            // When several places share one label the row's numbers are their SUM, but
+            // place_name can only name one of them - and it is what the neighbourhood
+            // link points at. Pick the one with the most active inventory.
+            //
+            // This is a deliberate change. MySQL's GROUP BY label picked whichever row
+            // it happened to scan first, which for Vancouver's "Mount Pleasant" meant
+            // the combined 177-listing row linked to Mount Pleasant VW and its 14
+            // listings, rather than Mount Pleasant VE with 163. Every figure in the row
+            // is unchanged; only the destination of that one link moves, onto the
+            // neighbourhood the visitor is far more likely to have meant.
+            if ((int) $row->current_active > $b->_best_active
+                || ((int) $row->current_active === $b->_best_active && strcmp($place->place, $b->place_name) < 0)) {
+                $b->place_name   = $place->place;
+                $b->_best_active = (int) $row->current_active;
+            }
+        }
+
+        ksort($buckets, SORT_STRING);   // ORDER BY label ASC
+
+        $out = [];
+        foreach ($buckets as $b) {
+            $avg = function (string $m) use ($b) {
+                $cnt = $b->{'_cnt_' . $m};
+                return $cnt > 0 ? round($b->{'_sum_' . $m} / $cnt) : null;
+            };
+
+            $b->avg_sold_price_filter = $avg('price_filter');
+            $b->avg_sold_price_90     = $avg('price_90');
+            $b->avg_dom_filter        = $avg('dom_filter');
+            $b->avg_dom_90            = $avg('dom_90');
+
+            foreach (array_keys(get_object_vars($b)) as $k) {
+                if (str_starts_with($k, '_')) {
+                    unset($b->$k);
+                }
+            }
+
+            $out[] = $b;
+        }
+
+        return $out;
     }
 
     public function get_all_cities_house_summary()

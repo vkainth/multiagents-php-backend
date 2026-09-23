@@ -925,11 +925,18 @@ if (!empty($city)) {
         $_placeWhere .= " AND subarea = '" . addslashes($subarea) . "'";
     }
 }
-$_availRows = \Illuminate\Support\Facades\DB::connection('mysql_pixi360')->select(
-    "SELECT YEAR(sold_date) AS yr, MONTH(sold_date) AS mo FROM boards.listings
-     WHERE status='Sold' AND sold_date IS NOT NULL AND sold_date > '2010-01-01'
-     {$_placeWhere} {$_reportType}
-     GROUP BY yr, mo HAVING COUNT(*) >= 3 ORDER BY yr DESC, mo DESC LIMIT 3"
+// Cached for six hours: this groups sixteen years of sold rows by YEAR()/MONTH(),
+// which no index can help with, and it ran on every single render - 0.17s on a
+// subarea page, 1.7s on the unfiltered one. What it returns is which MONTHS have
+// reports, which changes once a month.
+$_reportsKey = 'ms_reports_' . md5($_placeWhere . '|' . $_reportType);
+$_availRows = \Illuminate\Support\Facades\Cache::remember($_reportsKey, 21600, fn () =>
+    \Illuminate\Support\Facades\DB::connection('mysql_pixi360')->select(
+        "SELECT YEAR(sold_date) AS yr, MONTH(sold_date) AS mo FROM boards.listings
+         WHERE status='Sold' AND sold_date IS NOT NULL AND sold_date > '2010-01-01'
+         {$_placeWhere} {$_reportType}
+         GROUP BY yr, mo HAVING COUNT(*) >= 3 ORDER BY yr DESC, mo DESC LIMIT 3"
+    )
 );
 $recentReports = [];
 foreach ($_availRows as $_row) {
