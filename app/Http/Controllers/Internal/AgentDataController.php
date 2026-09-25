@@ -4256,6 +4256,11 @@ class AgentDataController extends Controller
     private const SOLD_GATE_EVENTS = [
         "register", "login", "prompt_impression", "prompt_dismiss",
         "form_start", "form_abandon", "otp_failed", "phone_invalid",
+        // Denominators for the showing funnel. Without listing_view there is no way to
+        // say what share of people looking at a home ask to see it, and cta_impression
+        // separates "never saw the button" from "saw it and did not press it" - two
+        // problems with completely different fixes.
+        "listing_view", "cta_impression",
     ];
 
     public function recordSoldGateEvent(\Illuminate\Http\Request $req): \Illuminate\Http\JsonResponse
@@ -4268,8 +4273,18 @@ class AgentDataController extends Controller
         if (!in_array($event, self::SOLD_GATE_EVENTS, true)) {
             return response()->json(["error" => "Invalid event"], 422);
         }
+        // Which form this belongs to. Names are short by design: the column is 32 chars
+        // and these values are grouped on, not displayed.
+        $form = $req->input("form");
+        if (is_string($form)) {
+            $form = substr(preg_replace("/[^a-z0-9_]/i", "", $form), 0, 32) ?: null;
+        } else {
+            $form = null;
+        }
+
         \Illuminate\Support\Facades\DB::table("sold_gate_events")->insert([
             "event_type" => $event,
+            "form"        => $form,
             "agent_slug"  => $req->input("agent_slug"),
             "mls"         => $req->input("mls"),
             "subarea"     => $req->input("subarea"),
