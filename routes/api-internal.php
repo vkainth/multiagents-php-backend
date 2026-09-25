@@ -207,10 +207,12 @@ Route::post('sold-gate-event', [AgentDataController::class, 'recordSoldGateEvent
 // Redeeming a team invite. Outside the admin-secret group by necessity - the recipient
 // has no session yet - so the 48-character token is the only credential and the route is
 // throttled as hygiene rather than as the real defence (48 random characters are not
-// guessable at any rate). 60/min because the page checks the token and then submits, and
-// because a whole office behind one NAT address shares this counter - 20 was low enough
-// to lock out the very people being invited.
-Route::middleware('throttle:60,1')->group(function () {
+// guessable at any rate). The limiter keys on IP, and every request arrives from the
+// Next.js container, so this is ONE shared bucket for all visitors rather than a
+// per-person limit - it cannot stop a determined attacker and it can lock out a genuine
+// invitee. 120/min keeps it as a backstop against runaway loops without that risk; the
+// real defence is the 48 random characters.
+Route::middleware('throttle:120,1')->group(function () {
     Route::get('portal-invite/check',  [\App\Http\Controllers\Internal\PortalInviteController::class, 'check']);
     Route::post('portal-invite/accept', [\App\Http\Controllers\Internal\PortalInviteController::class, 'accept']);
 });
