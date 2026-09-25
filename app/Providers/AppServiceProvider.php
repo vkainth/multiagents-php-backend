@@ -93,6 +93,28 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
+        /**
+         * Invite redemption and password reset.
+         *
+         * Keyed on the TOKEN or the email address, not the IP: every one of these
+         * requests reaches Laravel from the Next.js container, so an IP-keyed limit is a
+         * single bucket shared by every visitor on the platform. It cannot slow an
+         * attacker down and it will happily lock out the one person trying to accept an
+         * invite - which it did twice during testing.
+         *
+         * The real protections are elsewhere and are tested: the token is 48 random
+         * characters, and PortalPasswordReset caps requests per address at three per
+         * quarter hour so nobody can be mail-bombed.
+         */
+        RateLimiter::for('portal-token', function ($request) {
+            $key = $request->input('token')
+                ?? $request->query('token')
+                ?? strtolower((string) $request->input('email'))
+                ?: $request->ip();
+
+            return Limit::perMinute(30)->by('portal-token|' . sha1((string) $key));
+        });
+
         Gate::define('dev-dj', function ($user=null) {
             return in_array($user->email??auth()->user()?->email??'-', ['diljeet@pixilink.com']);
         });

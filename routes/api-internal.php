@@ -212,7 +212,7 @@ Route::post('sold-gate-event', [AgentDataController::class, 'recordSoldGateEvent
 // per-person limit - it cannot stop a determined attacker and it can lock out a genuine
 // invitee. 120/min keeps it as a backstop against runaway loops without that risk; the
 // real defence is the 48 random characters.
-Route::middleware('throttle:120,1')->group(function () {
+Route::middleware('throttle:portal-token')->group(function () {
     Route::get('portal-invite/check',  [\App\Http\Controllers\Internal\PortalInviteController::class, 'check']);
     Route::post('portal-invite/accept', [\App\Http\Controllers\Internal\PortalInviteController::class, 'accept']);
 
