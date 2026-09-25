@@ -215,6 +215,12 @@ Route::post('sold-gate-event', [AgentDataController::class, 'recordSoldGateEvent
 Route::middleware('throttle:120,1')->group(function () {
     Route::get('portal-invite/check',  [\App\Http\Controllers\Internal\PortalInviteController::class, 'check']);
     Route::post('portal-invite/accept', [\App\Http\Controllers\Internal\PortalInviteController::class, 'accept']);
+
+    // Password reset, for agents and team members alike. Same reasoning as above: the
+    // person using it cannot sign in, so there is nothing to authenticate them with.
+    Route::post('portal-password/request', [\App\Http\Controllers\Internal\PortalPasswordResetController::class, 'request']);
+    Route::get('portal-password/check',    [\App\Http\Controllers\Internal\PortalPasswordResetController::class, 'check']);
+    Route::post('portal-password/reset',   [\App\Http\Controllers\Internal\PortalPasswordResetController::class, 'reset']);
 });
 
 /**
