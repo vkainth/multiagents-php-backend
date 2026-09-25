@@ -204,6 +204,17 @@ Route::get('regions', [AgentDataController::class, 'regions']);
 
 Route::post('sold-gate-event', [AgentDataController::class, 'recordSoldGateEvent']);
 
+// Redeeming a team invite. Outside the admin-secret group by necessity - the recipient
+// has no session yet - so the 48-character token is the only credential and the route is
+// throttled as hygiene rather than as the real defence (48 random characters are not
+// guessable at any rate). 60/min because the page checks the token and then submits, and
+// because a whole office behind one NAT address shares this counter - 20 was low enough
+// to lock out the very people being invited.
+Route::middleware('throttle:60,1')->group(function () {
+    Route::get('portal-invite/check',  [\App\Http\Controllers\Internal\PortalInviteController::class, 'check']);
+    Route::post('portal-invite/accept', [\App\Http\Controllers\Internal\PortalInviteController::class, 'accept']);
+});
+
 /**
  * Property view tracking — Bearer-token auth, consumed by Next.js pixilink-web.
  */
@@ -253,6 +264,14 @@ Route::prefix('admin')->middleware([\App\Http\Middleware\VerifyAdminSecret::clas
     Route::get('sold-gate-stats-by-day', [AgentDataController::class, 'soldGateStatsByDay']);
     Route::get('platform-summary', [AdminInternalController::class, 'platformSummary']);
     Route::post('agents/{id}/ai-pages', [AdminInternalController::class, 'saveAiPages'])->where('id', '[a-zA-Z0-9_-]+');
+    // Team access: per-person logins for ONE agent's portal. Scoped by agent id in the
+    // path, and there is deliberately no cross-agent listing endpoint.
+    Route::get('agents/{id}/portal-users',        [\App\Http\Controllers\Internal\AgentPortalUserAdminController::class, 'index'])->where('id', '[0-9]+');
+    Route::post('agents/{id}/portal-users',       [\App\Http\Controllers\Internal\AgentPortalUserAdminController::class, 'store'])->where('id', '[0-9]+');
+    Route::post('portal-users/{id}/invite',       [\App\Http\Controllers\Internal\AgentPortalUserAdminController::class, 'invite'])->where('id', '[0-9]+');
+    Route::patch('portal-users/{id}',             [\App\Http\Controllers\Internal\AgentPortalUserAdminController::class, 'update'])->where('id', '[0-9]+');
+    Route::delete('portal-users/{id}',            [\App\Http\Controllers\Internal\AgentPortalUserAdminController::class, 'destroy'])->where('id', '[0-9]+');
+
     // First-party invoicing for the Next.js admin (the one served on each agent domain).
     Route::get('invoices',                 [\App\Http\Controllers\Internal\AdminInvoiceApiController::class, 'index']);
     Route::get('invoices/tax',             [\App\Http\Controllers\Internal\AdminInvoiceApiController::class, 'taxReport']);

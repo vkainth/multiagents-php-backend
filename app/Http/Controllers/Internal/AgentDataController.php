@@ -1886,6 +1886,10 @@ class AgentDataController extends Controller
             'listing_address'  => 'nullable|string|max:300',
             'property_address' => 'nullable|string|max:300',
             'form_type'        => 'nullable|string|max:40',
+            // The day the visitor asked to view the home. Without it the request reaches
+            // the agent as "morning" with no date and he has to ring back to find out
+            // which morning - the difference between a booking and a callback.
+            'preferred_date'   => 'nullable|date',
             // The building / neighbourhood / school the offer was scoped to.
             // LeadOfferCapture has always sent this; it was absent from this validator,
             // so Laravel stripped it and every agent received "someone wants weekly
@@ -1951,6 +1955,7 @@ class AgentDataController extends Controller
             'email'      => $data['email'] ?? null,
             'phone'      => $data['phone'] ?? null,
             'message'       => $leadMessage,
+            'preferred_date' => $data['preferred_date'] ?? null,
             'offer_context' => $offerContext,
             'source_url'    => $data['source_url'] ?? null,
             'ip_hash'    => hash('sha256', $req->ip() ?? ''),

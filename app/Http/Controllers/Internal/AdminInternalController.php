@@ -804,33 +804,66 @@ class AdminInternalController extends Controller
 
         $agent = Agent::where("email", $email)->where("status", "active")->first();
 
-        if (!$agent || !password_verify($password, $agent->password ?? "")) {
+        // A team member logging in to their agent's portal. Checked only when the email
+        // is not an agent's own, so the agent login path is untouched.
+        $portalUser = null;
+        if (! $agent) {
+            $portalUser = \App\Models\AgentPortalUser::where("email", $email)->first();
+
+            if ($portalUser && $portalUser->isActive()) {
+                $agent = Agent::where("id", $portalUser->agent_id)->where("status", "active")->first();
+            } else {
+                $portalUser = null;
+            }
+        }
+
+        $hash = $portalUser ? $portalUser->password : ($agent->password ?? "");
+
+        // One failure message and one code path whether the email was unknown, the
+        // password wrong, the account disabled or the invite never accepted. Anything
+        // more specific tells an attacker which half they got right.
+        if (! $agent || ! password_verify($password, $hash ?? "")) {
             return response()->json(["error" => "Invalid credentials"], 401);
         }
 
         // Password is correct. Now the second factor — unless this browser is already
         // trusted. Returning the session payload here without a code would make the
         // whole thing optional from the caller's point of view.
+        //
+        // A team member's code goes to THEIR address and their device trust is recorded
+        // against THEM: sending it to the agent would make the second factor useless to
+        // the person actually signing in, and sharing device trust would mean one
+        // person's trusted laptop waved the whole office through.
         $codes = app(\App\Services\LoginCodeService::class);
 
-        if (! $codes->deviceIsTrusted("agent", $agent->id, $req->input("device_token"))) {
-            $codes->issue("agent", $agent->id, $agent->email, $req->header("CF-Connecting-IP") ?: $req->ip());
+        $subjectType = $portalUser ? "agent_user" : "agent";
+        $subjectId   = $portalUser ? $portalUser->id : $agent->id;
+        $codeEmail   = $portalUser ? $portalUser->email : $agent->email;
+
+        if (! $codes->deviceIsTrusted($subjectType, $subjectId, $req->input("device_token"))) {
+            $codes->issue($subjectType, $subjectId, $codeEmail, $req->header("CF-Connecting-IP") ?: $req->ip());
 
             return response()->json([
-                "requires_code" => true,
-                "agent_id"      => $agent->id,
-                "masked_email"  => $this->maskEmailForLogin($agent->email),
+                "requires_code"   => true,
+                "agent_id"        => $agent->id,
+                "portal_user_id"  => $portalUser?->id,
+                "masked_email"    => $this->maskEmailForLogin($codeEmail),
             ]);
         }
 
-        return response()->json($this->agentPortalSessionPayload($agent));
+        if ($portalUser) {
+            $portalUser->forceFill(["last_login_at" => now()])->save();
+        }
+
+        return response()->json($this->agentPortalSessionPayload($agent, $portalUser));
     }
 
     /** Step two of portal login: verify the emailed code. */
     public function agentPortalAuthVerify(\Illuminate\Http\Request $req): JsonResponse
     {
-        $agentId = (int) $req->input("agent_id");
-        $code    = (string) $req->input("code");
+        $agentId      = (int) $req->input("agent_id");
+        $portalUserId = (int) $req->input("portal_user_id");
+        $code         = (string) $req->input("code");
 
         if (! $agentId || $code === "") {
             return response()->json(["error" => "Code required"], 422);
@@ -841,20 +874,41 @@ class AdminInternalController extends Controller
             return response()->json(["error" => "Invalid code"], 401);
         }
 
+        $portalUser = null;
+        if ($portalUserId) {
+            $portalUser = \App\Models\AgentPortalUser::where("id", $portalUserId)
+                // Bound to the agent named in the same request. Without this check a
+                // valid code for a user of one agent could be presented alongside a
+                // different agent_id and open the wrong portal.
+                ->where("agent_id", $agent->id)
+                ->first();
+
+            if (! $portalUser || ! $portalUser->isActive()) {
+                return response()->json(["error" => "Invalid code"], 401);
+            }
+        }
+
         $codes = app(\App\Services\LoginCodeService::class);
 
-        if (! $codes->verify("agent", $agent->id, $code)) {
+        $subjectType = $portalUser ? "agent_user" : "agent";
+        $subjectId   = $portalUser ? $portalUser->id : $agent->id;
+
+        if (! $codes->verify($subjectType, $subjectId, $code)) {
             // Same message for a wrong code, an expired one and a burned one: the
             // difference tells an attacker how close they are.
             return response()->json(["error" => "That code is not valid or has expired"], 401);
         }
 
-        $payload = ["agent" => $this->agentPortalSessionPayload($agent)];
+        if ($portalUser) {
+            $portalUser->forceFill(["last_login_at" => now()])->save();
+        }
+
+        $payload = ["agent" => $this->agentPortalSessionPayload($agent, $portalUser)];
 
         if ($req->boolean("trust_device")) {
             $payload["device_token"] = $codes->trustDevice(
-                "agent",
-                $agent->id,
+                $subjectType,
+                $subjectId,
                 $req->userAgent(),
                 $req->header("CF-Connecting-IP") ?: $req->ip(),
             );
@@ -863,12 +917,14 @@ class AdminInternalController extends Controller
         return response()->json($payload);
     }
 
-    private function agentPortalSessionPayload(Agent $agent): array
+    private function agentPortalSessionPayload(Agent $agent, ?\App\Models\AgentPortalUser $portalUser = null): array
     {
         $settings = \Illuminate\Support\Facades\DB::table("agent_settings")
             ->where("agent_id", $agent->id)->first();
 
         return [
+            // Still the AGENT's id: every portal endpoint is scoped by it, so a team
+            // member's session addresses exactly the same data as the agent's own.
             "id"          => $agent->id,
             "name"        => $agent->name,
             "email"       => $agent->email,
@@ -876,6 +932,12 @@ class AdminInternalController extends Controller
             "theme_color" => $agent->theme_color ?? null,
             "theme_slug"  => $agent->theme_slug ?? null,
             "domain"      => $settings->custom_domain ?? null,
+            // Who is actually signed in. Null when the agent logs in as themselves.
+            // Carried so the portal can name them and so a lead they act on is
+            // attributable to a person rather than to the office.
+            "user_id"     => $portalUser?->id,
+            "user_name"   => $portalUser?->name,
+            "user_email"  => $portalUser?->email,
         ];
     }
 

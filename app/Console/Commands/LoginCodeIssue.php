@@ -24,18 +24,28 @@ use Illuminate\Support\Facades\Hash;
  */
 class LoginCodeIssue extends Command
 {
-    protected $signature = 'login:code {email} {--agent : Look the address up as an agent rather than an admin}';
+    protected $signature = 'login:code {email} {--agent : Look the address up as an agent rather than an admin} {--team : Look the address up as an agent team member}';
 
     protected $description = 'Print a valid sign-in code (use when email delivery is down)';
 
     public function handle(LoginCodeService $codes): int
     {
         $email = trim($this->argument('email'));
-        $type  = $this->option('agent') ? 'agent' : 'admin';
 
-        $row = $type === 'agent'
-            ? DB::table('agents')->where('email', $email)->first()
-            : DB::table('admins')->where('email', $email)->first();
+        // agent_user covers a team member with their own portal login. Without it the
+        // lockout this command exists to prevent would apply to everyone except the two
+        // account types that predate them.
+        $type = match (true) {
+            (bool) $this->option('team')  => 'agent_user',
+            (bool) $this->option('agent') => 'agent',
+            default                       => 'admin',
+        };
+
+        $row = match ($type) {
+            'agent'      => DB::table('agents')->where('email', $email)->first(),
+            'agent_user' => DB::table('agent_portal_users')->where('email', $email)->first(),
+            default      => DB::table('admins')->where('email', $email)->first(),
+        };
 
         if (! $row) {
             $this->error("No {$type} found with email {$email}");
