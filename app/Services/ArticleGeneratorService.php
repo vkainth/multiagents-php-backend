@@ -589,17 +589,30 @@ class ArticleGeneratorService
      * Uses the last 7 days of sold data vs. 90-day baseline — specific and factual,
      * never invented. Returns null when there is no sold activity this week.
      */
+    /** Reporting window for the pulse. See the note inside generateWeeklyPulse. */
+    private const PULSE_WINDOW_DAYS = 30;
+
+    /** Baseline it is compared against. Must be wider than the reporting window. */
+    private const PULSE_BASELINE_DAYS = 180;
+
     public function generateWeeklyPulse(string $subarea): ?string
     {
         $agent     = $this->agent->name;
         $territory = $this->territory;
 
         try {
-            // Last 7 days sold data
+            // Last 30 days, not 7.
+            //
+            // A single subarea does not produce a week of sales. Across all three sites
+            // the feed carried 15 sold rows in the last seven days against 1,430 in the
+            // last thirty, so nearly every neighbourhood came back empty, generateWeekly
+            // Pulse returned null and the Monday cron wrote nothing - for months. Thirty
+            // days is the smallest window at which a neighbourhood actually has a pulse
+            // to report.
             $week = \App\Models\Listings::withoutGlobalScopes()
                 ->where('subarea', $subarea)
                 ->where('status', 'Sold')
-                ->where('sold_date', '>=', now()->subDays(7)->format('Y-m-d'))
+                ->where('sold_date', '>=', now()->subDays(self::PULSE_WINDOW_DAYS)->format('Y-m-d'))
                 ->whereNotNull('soldprice_2')->where('soldprice_2', '>', 0)
                 ->selectRaw('COUNT(*) as cnt, AVG(soldprice_2) as avg_sold, AVG(DATEDIFF(sold_date, list_date)) as avg_dom')
                 ->first();
@@ -613,7 +626,7 @@ class ArticleGeneratorService
             $topType = \App\Models\Listings::withoutGlobalScopes()
                 ->where('subarea', $subarea)
                 ->where('status', 'Sold')
-                ->where('sold_date', '>=', now()->subDays(7)->format('Y-m-d'))
+                ->where('sold_date', '>=', now()->subDays(self::PULSE_WINDOW_DAYS)->format('Y-m-d'))
                 ->whereNotNull('soldprice_2')->where('soldprice_2', '>', 0)
                 ->selectRaw('type, COUNT(*) as cnt')
                 ->groupBy('type')
@@ -624,8 +637,8 @@ class ArticleGeneratorService
             $baseline = \App\Models\Listings::withoutGlobalScopes()
                 ->where('subarea', $subarea)
                 ->where('status', 'Sold')
-                ->where('sold_date', '>=', now()->subDays(90)->format('Y-m-d'))
-                ->where('sold_date', '<', now()->subDays(7)->format('Y-m-d'))
+                ->where('sold_date', '>=', now()->subDays(self::PULSE_BASELINE_DAYS)->format('Y-m-d'))
+                ->where('sold_date', '<', now()->subDays(self::PULSE_WINDOW_DAYS)->format('Y-m-d'))
                 ->whereNotNull('soldprice_2')->where('soldprice_2', '>', 0)
                 ->selectRaw('AVG(soldprice_2) as avg_sold_90d')
                 ->first();
@@ -651,7 +664,7 @@ class ArticleGeneratorService
                 else                 $priceDirection = "in line with the 90-day average";
             }
 
-            $dataContext = "{$weekCount} " . ($weekCount === 1 ? 'sale' : 'sales') . " recorded in {$subarea} in the last 7 days";
+            $dataContext = "{$weekCount} " . ($weekCount === 1 ? 'sale' : 'sales') . " recorded in {$subarea} in the last 30 days";
             if ($weekAvgSold) $dataContext .= ", average sold price $" . number_format($weekAvgSold);
             if ($weekAvgDom)  $dataContext .= ", average " . $weekAvgDom . " days on market";
             if ($topType)     $dataContext .= "; most active type: {$typeReadable}";
