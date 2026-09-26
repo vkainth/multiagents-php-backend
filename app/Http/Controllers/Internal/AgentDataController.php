@@ -1593,9 +1593,18 @@ class AgentDataController extends Controller
             'neighbourhood_context'    => !empty($building->neighbourhood_context) ? trim($building->neighbourhood_context) : null,
             'meta_description'         => !empty($building->meta_description) ? trim($building->meta_description) : null,
             'faq_json'                 => !empty($building->faq_json) ? $building->faq_json : null,
-            'agent_take'               => (function () use ($building) {
+            'agent_take'               => (function () use ($building, $slug) {
+                // Scoped to THIS agent. Read by building alone, the first agent to write
+                // a note owned that building on every site showing it - one realtor's
+                // opinion in another's mouth, which is worse than no note at all.
                 try {
-                    $row = \Illuminate\Support\Facades\DB::table('building_agent_takes')->where('building_id', $building->id)->first();
+                    $takeAgent = Agent::where('slug', $slug)->first();
+                    if (! $takeAgent) return null;
+
+                    $row = \Illuminate\Support\Facades\DB::table('building_agent_takes')
+                        ->where('building_id', $building->id)
+                        ->where('agent_id', $takeAgent->id)
+                        ->first();
                 } catch (\Throwable $e) {
                     return null;
                 }
@@ -5327,7 +5336,13 @@ class AgentDataController extends Controller
         ];
 
         try {
-            $row = \Illuminate\Support\Facades\DB::table('building_agent_takes')->where('building_id', $id)->first();
+            // agent_id comes from the caller; without it this would return whichever
+            // agent's note happened to be written first.
+            $takeAgentId = (int) request()->query('agent_id', 0);
+            $row = \Illuminate\Support\Facades\DB::table('building_agent_takes')
+                ->where('building_id', $id)
+                ->when($takeAgentId > 0, fn ($q) => $q->where('agent_id', $takeAgentId))
+                ->first();
             if ($row) {
                 $data['agent_take_desirability']      = $row->desirability;
                 $data['agent_take_buyer_profile']     = $row->buyer_profile;
@@ -5357,6 +5372,7 @@ class AgentDataController extends Controller
             \Illuminate\Support\Facades\DB::statement("CREATE TABLE IF NOT EXISTS building_agent_takes (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 building_id VARCHAR(255) NOT NULL,
+                agent_id BIGINT UNSIGNED NULL DEFAULT NULL,
                 desirability TEXT NULL DEFAULT NULL,
                 buyer_profile TEXT NULL DEFAULT NULL,
                 common_problems TEXT NULL DEFAULT NULL,
@@ -5367,7 +5383,7 @@ class AgentDataController extends Controller
                 rental_pet_appeal TEXT NULL DEFAULT NULL,
                 created_at TIMESTAMP NULL DEFAULT NULL,
                 updated_at TIMESTAMP NULL DEFAULT NULL,
-                UNIQUE KEY building_agent_takes_building_id_unique (building_id)
+                UNIQUE KEY bat_building_agent_unique (building_id, agent_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         } catch (\Throwable $e) {}
 
@@ -5393,13 +5409,22 @@ class AgentDataController extends Controller
             }
         }
 
+        // Whose take this is. Without it a save overwrites whichever agent wrote first.
+        $takeAgentId = (int) $req->input('agent_id', 0);
+        if ($takeAgentId <= 0) {
+            return response()->json(['error' => 'agent_id is required'], 422);
+        }
+
         if (!empty($data)) {
             $data['building_id'] = $id;
-            $data['updated_at'] = now();
+            $data['agent_id']    = $takeAgentId;
+            $data['updated_at']  = now();
             try {
-                $existing = \Illuminate\Support\Facades\DB::table('building_agent_takes')->where('building_id', $id)->first();
+                $existing = \Illuminate\Support\Facades\DB::table('building_agent_takes')
+                    ->where('building_id', $id)->where('agent_id', $takeAgentId)->first();
                 if ($existing) {
-                    \Illuminate\Support\Facades\DB::table('building_agent_takes')->where('building_id', $id)->update($data);
+                    \Illuminate\Support\Facades\DB::table('building_agent_takes')
+                        ->where('building_id', $id)->where('agent_id', $takeAgentId)->update($data);
                 } else {
                     $data['created_at'] = now();
                     \Illuminate\Support\Facades\DB::table('building_agent_takes')->insert($data);

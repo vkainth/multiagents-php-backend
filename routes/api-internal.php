@@ -326,6 +326,10 @@ Route::prefix('agent-portal')->middleware([\App\Http\Middleware\VerifyAdminSecre
     Route::post("auth/verify",                    [AdminInternalController::class, "agentPortalAuthVerify"]);
     // Redeems a one-time admin impersonation token, issued from the admin agents list.
     Route::post("impersonate/consume",            \App\Http\Controllers\Internal\ImpersonationConsumeController::class);
+    // The agent's own notes on the buildings they work - the one thing a portal cannot
+    // copy. Scoped to the agent in the path, like everything else in this group.
+    Route::get('{id}/local-notes',                [\App\Http\Controllers\Internal\AgentLocalNotesController::class, 'index'])->where('id', '[0-9]+');
+    Route::post('{id}/local-notes',               [\App\Http\Controllers\Internal\AgentLocalNotesController::class, 'store'])->where('id', '[0-9]+');
     Route::get('{id}/dashboard',                  [AdminInternalController::class, 'agentPortalDashboard'])->where('id', '[0-9]+');
     Route::get('{id}/leads',                      [AdminInternalController::class, 'agentPortalLeads'])->where('id', '[0-9]+');
     Route::get('{id}/profile',                    [AdminInternalController::class, 'agentPortalProfile'])->where('id', '[0-9]+');
