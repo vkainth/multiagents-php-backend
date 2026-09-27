@@ -21,6 +21,11 @@ Route::prefix('agent')->group(function () {
     Route::post('{slug}/contact', [AgentDataController::class, 'contact'])
         ->where('slug', '[a-z0-9\-]+');
 
+    // What is being built near a point, from municipal open data, scoped to the
+    // agent's own cities.
+    Route::get('{slug}/developments-near', [\App\Http\Controllers\Internal\LocalDevelopmentsController::class, 'nearby'])
+        ->where('slug', '[a-z0-9\-]+');
+
     Route::get('{slug}/listings', [AgentDataController::class, 'featuredListings'])
         ->where('slug', '[a-z0-9\-]+');
     Route::get('{slug}/own-listings', [AgentDataController::class, 'ownListings'])
