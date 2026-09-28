@@ -106,6 +106,44 @@ class AppServiceProvider extends ServiceProvider
          * characters, and PortalPasswordReset caps requests per address at three per
          * quarter hour so nobody can be mail-bombed.
          */
+        /**
+         * Visitor sign-up and sign-in.
+         *
+         * Keyed on the identity being used, NOT the IP. Every one of these requests
+         * reaches Laravel from the Next.js container, so an IP-keyed limit is one bucket
+         * shared by every visitor on every site: with 'throttle:20,1' the whole platform
+         * got twenty sign-ups a minute between them, and once ordinary traffic exceeded
+         * that the endpoint returned 429 to everybody, permanently. It did - every
+         * registration request on findfraservalleyhomes and suburbia was being rejected.
+         *
+         * Per-identity is also the limit that actually means something: it stops one
+         * address being hammered, which is what brute-force protection is for.
+         */
+        /**
+         * Backstop for the whole internal API.
+         *
+         * Every request here comes from the Next.js container, so this is one shared
+         * bucket by construction. It exists to stop a runaway loop, not to police
+         * visitors - per-visitor limits live on the individual routes that need them.
+         */
+        RateLimiter::for('api-internal', function ($request) {
+            return Limit::perMinute(5000)->by('api-internal|' . $request->ip());
+        });
+
+        RateLimiter::for('visitor-auth', function ($request) {
+            $identity = strtolower(trim(
+                (string) ($request->input('email') ?: $request->input('phone') ?: '')
+            ));
+
+            // No identity to key on (OAuth redirects): fall back to IP, but generously,
+            // because that IP is the whole platform.
+            if ($identity === '') {
+                return Limit::perMinute(300)->by('visitor-auth-ip|' . $request->ip());
+            }
+
+            return Limit::perMinute(10)->by('visitor-auth|' . sha1($identity));
+        });
+
         RateLimiter::for('portal-token', function ($request) {
             $key = $request->input('token')
                 ?? $request->query('token')

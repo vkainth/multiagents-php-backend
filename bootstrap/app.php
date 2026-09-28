@@ -105,7 +105,18 @@ return Application::configure(basePath: dirname(__DIR__))
             \Illuminate\Cookie\Middleware\EncryptCookies::class,
             \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
             \Illuminate\Session\Middleware\StartSession::class,
-            'throttle:600,1',
+            // Applied to EVERY api-internal route, and keyed on the caller's IP - which
+            // is always the Next.js container, because that is the only thing that calls
+            // this API. So 600/min was not 600 per visitor, it was 600 per minute for all
+            // three sites put together: every page render, every beacon, every search.
+            // Once ordinary traffic passed it, the whole internal API returned 429 - and
+            // that included /auth/register, which is why sign-ups stopped.
+            //
+            // An IP-keyed limit cannot protect a single-caller API; it can only break it.
+            // The ceiling is kept only as a backstop against a runaway loop, and the real
+            // protection lives on the routes that need it: 'visitor-auth' keys on the
+            // email or phone being used, which is what actually stops brute force.
+            'throttle:api-internal',
             'bindings',
         ]);
 

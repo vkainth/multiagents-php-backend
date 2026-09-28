@@ -143,23 +143,23 @@ Route::prefix('agent')->group(function () {
  */
 Route::prefix('auth')->group(function () {
     // Public (no token needed)
-    Route::post('register-passwordless', [UserAuthController::class, 'registerPasswordless'])->middleware('throttle:20,1');
-    Route::post('magic-link/send',       [UserAuthController::class, 'sendMagicLink'])->middleware('throttle:10,1');
-    Route::post('magic-link/verify',     [UserAuthController::class, 'verifyMagicLink'])->middleware('throttle:10,1');
-    Route::post('register',        [UserAuthController::class, 'register'])->middleware('throttle:20,1');
-    Route::post('login',           [UserAuthController::class, 'login'])->middleware('throttle:20,1');
-    Route::post('forgot-password', [UserAuthController::class, 'forgotPassword'])->middleware('throttle:10,1');
-    Route::post('reset-password',  [UserAuthController::class, 'resetPassword'])->middleware('throttle:10,1');
+    Route::post('register-passwordless', [UserAuthController::class, 'registerPasswordless'])->middleware('throttle:visitor-auth');
+    Route::post('magic-link/send',       [UserAuthController::class, 'sendMagicLink'])->middleware('throttle:visitor-auth');
+    Route::post('magic-link/verify',     [UserAuthController::class, 'verifyMagicLink'])->middleware('throttle:visitor-auth');
+    Route::post('register',        [UserAuthController::class, 'register'])->middleware('throttle:visitor-auth');
+    Route::post('login',           [UserAuthController::class, 'login'])->middleware('throttle:visitor-auth');
+    Route::post('forgot-password', [UserAuthController::class, 'forgotPassword'])->middleware('throttle:visitor-auth');
+    Route::post('reset-password',  [UserAuthController::class, 'resetPassword'])->middleware('throttle:visitor-auth');
     Route::get('verify-email',     [UserAuthController::class, 'verifyEmail']); // browser link from email
 
     // Google OAuth (stateless — browser redirects)
-    Route::get('google/redirect',  [UserAuthController::class, 'googleRedirect'])->middleware('throttle:20,1');
+    Route::get('google/redirect',  [UserAuthController::class, 'googleRedirect'])->middleware('throttle:visitor-auth');
     Route::get('google/callback',  [UserAuthController::class, 'googleCallback']);
-    Route::post('google/exchange', [UserAuthController::class, 'googleExchange'])->middleware('throttle:20,1');
+    Route::post('google/exchange', [UserAuthController::class, 'googleExchange'])->middleware('throttle:visitor-auth');
 
-    Route::get('apple/redirect',  [UserAuthController::class, 'appleRedirect'])->middleware('throttle:20,1');
+    Route::get('apple/redirect',  [UserAuthController::class, 'appleRedirect'])->middleware('throttle:visitor-auth');
     Route::get('apple/callback',  [UserAuthController::class, 'appleCallback']);
-    Route::post('apple/exchange', [UserAuthController::class, 'appleExchange'])->middleware('throttle:20,1');
+    Route::post('apple/exchange', [UserAuthController::class, 'appleExchange'])->middleware('throttle:visitor-auth');
 
     // Protected (Bearer token required)
     Route::post('logout',           [UserAuthController::class, 'logout']);
@@ -167,10 +167,10 @@ Route::prefix('auth')->group(function () {
     Route::post('email/resend',     [UserAuthController::class, 'emailResend'])->middleware('throttle:5,1');
     Route::get('check-verified',    [UserAuthController::class, 'checkVerified']);
     Route::post('complete-profile', [UserAuthController::class, 'completeProfile']);
-    Route::post('phone/save',       [UserAuthController::class, 'phoneSave'])->middleware('throttle:20,1');
-    Route::post('phone/send',       [UserAuthController::class, 'phoneSend'])->middleware('throttle:10,1');
-    Route::post('phone/verify',     [UserAuthController::class, 'phoneVerify'])->middleware('throttle:10,1');
-    Route::post('accept-terms',     [UserAuthController::class, 'acceptTerms'])->middleware('throttle:10,1');
+    Route::post('phone/save',       [UserAuthController::class, 'phoneSave'])->middleware('throttle:visitor-auth');
+    Route::post('phone/send',       [UserAuthController::class, 'phoneSend'])->middleware('throttle:visitor-auth');
+    Route::post('phone/verify',     [UserAuthController::class, 'phoneVerify'])->middleware('throttle:visitor-auth');
+    Route::post('accept-terms',     [UserAuthController::class, 'acceptTerms'])->middleware('throttle:visitor-auth');
 });
 
 
