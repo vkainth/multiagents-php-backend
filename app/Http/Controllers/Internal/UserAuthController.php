@@ -1452,6 +1452,25 @@ class UserAuthController extends Controller
         $rawPhone = $request->input('phone', '');
         $regPhone = preg_replace('/[^0-9]/', '', $rawPhone);
         if (strlen($regPhone) < 7) {
+            // Every registration attempt on suburbia.ca on 27 Sep was rejected here -
+            // one visitor tried four times in 27 seconds and gave up - and nothing
+            // recorded WHY. The browser form and the Next proxy both require seven
+            // digits before they will send, so reaching this guard means the value
+            // changed shape somewhere between them and here, and we could not tell what
+            // shape. Logged without the number itself: type, length and digit count are
+            // enough to identify the cause and are not personal data.
+            logger()->warning('Registration rejected on phone digits', [
+                'agent'        => $request->input('agent_slug'),
+                'php_type'     => gettype($request->input('phone')),
+                'present'      => $request->has('phone'),
+                'raw_length'   => is_scalar($rawPhone) ? strlen((string) $rawPhone) : -1,
+                'digit_count'  => strlen($regPhone),
+                'country_code' => $request->input('phone_country_code'),
+                'content_type' => $request->headers->get('content-type'),
+            ]);
+
+            $this->logFunnelEvent('phone_invalid', $request->input('agent_slug'));
+
             return response()->json([
                 'message' => 'The given data was invalid.',
                 'errors'  => ['phone' => ['Please enter a valid phone number (at least 7 digits).']],
