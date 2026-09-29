@@ -3311,22 +3311,53 @@ class AgentDataController extends Controller
         // ── Per-month active inventory (expiration_date-aware) ────────────
         $activeByMonth = [];
         try {
-            $allListings = $base()
+            // toBase(): return plain stdClass rows instead of Eloquent models.
+            //
+            // This line was the single biggest source of instability on the server. It
+            // loads EVERY listing in the agent's territory across six statuses - ~107,000
+            // rows for Sharene, ~55,000 for Randy - and Eloquent built a full model for
+            // each one. The fatal was always in the same place:
+            //
+            //   Allowed memory size of 134217728 bytes exhausted
+            //   at Illuminate/Database/Eloquent/Concerns/GuardsAttributes.php:257
+            //
+            // ...which is array_flip() on the fillable list, run once PER ROW. So
+            // /market-report spent 15-17s, hit the 128MB limit, and returned a 500 - for
+            // randy and sharene every single time, while tricity (fewer listings) scraped
+            // through. Each attempt held one of the pool's 25 PHP-FPM workers for those
+            // 15s, which is how the pool kept hitting pm.max_children (1,129 times today)
+            // and why the API watchdog restarted the bridge twice inside three minutes.
+            //
+            // The loop below only ever reads list_date, sold_date and expiration_date as
+            // properties, which stdClass gives us for free. Nothing here needs a model:
+            // no accessors, no casts, no relations, no saving.
+            // cursor() streams one row at a time instead of materialising the whole set,
+            // so peak memory no longer scales with the agent's inventory. toBase() alone
+            // got Randy under the limit but Sharene (~107k rows) still blew it.
+            //
+            // The month/listing loops are inverted relative to the original — one pass over
+            // the rows, checking each against every month, instead of one pass per month
+            // over all the rows. Same comparisons, same counts, but the rows are now
+            // consumed as they arrive and never held.
+            $monthEnds = [];
+            foreach ($trend as $p) {
+                $monthEnds[$p->month]    = date('Y-m-t', strtotime($p->month . '-01'));
+                $activeByMonth[$p->month] = 0;
+            }
+            $rows = $base()
                 ->whereIn('status', ['Active', 'Sold', 'Expired', 'Terminated', 'Cancel Protected', 'Hold all Action'])
                 ->whereNotNull('list_date')
                 ->where('list_date', '!=', '0000-00-00')
                 ->select(['list_date', 'sold_date', 'expiration_date'])
-                ->get();
-            foreach ($trend as $p) {
-                $monthEnd = date('Y-m-t', strtotime($p->month . '-01'));
-                $cnt = 0;
-                foreach ($allListings as $l) {
+                ->toBase()
+                ->cursor();
+            foreach ($rows as $l) {
+                foreach ($monthEnds as $month => $monthEnd) {
                     if ($l->list_date > $monthEnd) continue;
                     if ($l->sold_date && $l->sold_date !== '0000-00-00' && $l->sold_date <= $monthEnd) continue;
                     if ($l->expiration_date && $l->expiration_date !== '0000-00-00' && $l->expiration_date <= $monthEnd) continue;
-                    $cnt++;
+                    $activeByMonth[$month]++;
                 }
-                $activeByMonth[$p->month] = $cnt;
             }
         } catch (\Throwable $e) {}
 
