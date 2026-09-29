@@ -3864,6 +3864,11 @@ class AgentDataController extends Controller
             'id'               => $agent->id,
             'slug'             => $agent->slug,
             'name'             => $agent->name,
+            // The name the agent is publicly known by when it differs from the licensed
+            // one, emitted as schema.org alternateName. Without it a search engine has no
+            // way to know "Neb Yidegiligne" and "Nebiyou Yidegiligne" are one person, and
+            // splits the entity across two profiles. Null for everyone else.
+            'alternate_name'   => $agent->alternate_name,
             'brokerage'        => $agent->brokerage,
             'phone'            => $agent->phone,
             'email'            => $agent->email,
