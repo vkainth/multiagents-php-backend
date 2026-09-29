@@ -304,10 +304,69 @@ class AgentDataController extends Controller
 
         $suiteFilterActive = $status === 'Active' && ($withSuite || $twoSuites || $coachHome || $lanewayHouse || $legalSuite);
 
-        $buildPayload = function () use ($q, $page, $limit) {
-            $total = (clone $q)->count();
+        $buildPayload = function () use ($q, $page, $limit, $allSearch, $suiteFilterActive) {
+            // The pagination COUNT was the slowest thing on the platform. EXPLAIN showed
+            // MySQL picking the single-column `status` index, examining 341,710 of the
+            // table's 683,420 rows and discarding 98.7% of them (filtered: 1.32) — 8.6s
+            // on a cold buffer pool. Every cache miss held an Apache worker for that long,
+            // which is what drained the pool and took all three sites down for eight
+            // minutes on 28 Sep 2026. It is also why a cron job exists to pre-warm these
+            // queries every 20 minutes — and that job's own 27s requests were themselves
+            // making the sites stall on a 20-minute cycle.
+            //
+            // idx_comps (city, bedrooms, bathstotal, type, status, yearbuilt) ALREADY
+            // EXISTS and leads with the column every territory-scoped query filters on.
+            // Measured, same counts every time (an index hint cannot change results):
+            //   Active+type+price  1091ms -> 46ms      Active only    1024ms -> 64ms
+            //   Active+beds         958ms -> 38ms      Sold+type      1312ms -> 218ms
+            //   Active+1 subarea     81ms -> 45ms
+            // Never slower on any shape tested.
+            //
+            // Only when the query is territory-scoped: idx_comps leads with city, so
+            // forcing it on an unscoped /search query (no city filter) would trade one
+            // scan for a worse one. The proper fix is a composite index on
+            // (status, type, city, subarea, listprice_2), but the app's DB user has
+            // SELECT only on `boards` — no INDEX or ALTER — so that needs a grant we do
+            // not have. This is the fix available in code.
+            //
+            // Wrapped: MySQL raises an error rather than ignoring the hint if idx_comps is
+            // ever dropped, and this is the hottest query on the platform — it must degrade
+            // to "slow" and not to "every listing page 500s".
+            $total = null;
+            if (! $allSearch) {
+                try {
+                    $total = (clone $q)->from(DB::raw('`listings` FORCE INDEX (idx_comps)'))->count();
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('idx_comps hint failed, falling back', [
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+            if ($total === null) {
+                $total = (clone $q)->count();
+            }
 
-            $listings = $q->forPage($page, $limit)->get();
+            // The page of rows, not just the count, degenerates the same way when a suite
+            // filter is on: `sysid IN (subquery)` plus ORDER BY list_date made MySQL walk
+            // the date index across the whole table hunting for 43 matching rows — 6.6s
+            // measured in the controller, 3.8s isolated, against 62ms with idx_comps.
+            // These are the exact queries the every-20-minutes warm-suite cron was taking
+            // 26-29s on, which is why the sites stalled on a 20-minute cycle.
+            //
+            // Deliberately NOT applied to ordinary browsing: with a loose filter and a
+            // date sort the optimizer walks the date index and stops at 50 rows, which is
+            // already optimal (~4ms) and forcing the hint made it ~60ms. Narrow, because
+            // the evidence is narrow.
+            if ($suiteFilterActive && ! $allSearch) {
+                try {
+                    $listings = (clone $q)->from(DB::raw('`listings` FORCE INDEX (idx_comps)'))
+                        ->forPage($page, $limit)->get();
+                } catch (\Throwable $e) {
+                    $listings = $q->forPage($page, $limit)->get();
+                }
+            } else {
+                $listings = $q->forPage($page, $limit)->get();
+            }
 
             return [
                 'data'  => $listings->map(fn ($l) => [
