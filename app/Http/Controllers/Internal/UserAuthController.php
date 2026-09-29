@@ -239,6 +239,23 @@ class UserAuthController extends Controller
         $rawPhone   = $request->input('phone', '');
         $regPhone   = preg_replace('/[^0-9]/', '', $rawPhone);
         if (strlen($regPhone) < 7) {
+            // This guard returns a byte-identical body to the one in
+            // registerPasswordless(), which made the two indistinguishable in the access
+            // log — both show up as "422 119". Real signups on suburbia.ca have been
+            // failing with exactly that signature, and the instrumented guard recorded
+            // nothing for them, so this one is now tagged too. Whichever fires next
+            // identifies itself.
+            logger()->error('Registration rejected on phone digits [register]', [
+                'agent'        => $request->input('agent_slug'),
+                'php_type'     => gettype($request->input('phone')),
+                'present'      => $request->has('phone'),
+                'raw_length'   => is_scalar($rawPhone) ? strlen((string) $rawPhone) : -1,
+                'digit_count'  => strlen($regPhone),
+                'country_code' => $request->input('phone_country_code'),
+                'content_type' => $request->headers->get('content-type'),
+            ]);
+            $this->logFunnelEvent('phone_invalid_register', $request->input('agent_slug'));
+
             return response()->json([
                 'message' => 'The given data was invalid.',
                 'errors'  => ['phone' => ['Please enter a valid phone number (at least 7 digits).']],
@@ -1459,7 +1476,13 @@ class UserAuthController extends Controller
             // changed shape somewhere between them and here, and we could not tell what
             // shape. Logged without the number itself: type, length and digit count are
             // enough to identify the cause and are not personal data.
-            logger()->warning('Registration rejected on phone digits', [
+            // error(), not warning(): .env sets LOG_LEVEL=error, so every Log::warning on
+            // this platform is discarded before it reaches disk. That is why this guard
+            // recorded NOTHING for the 422s on 27-29 Sep even though it was instrumented,
+            // and it is also why the contact form's honeypot, invalid-phone and
+            // rate-limit warnings have never produced a single line. Diagnostics we
+            // actually intend to read have to be logged at error level here.
+            logger()->error('Registration rejected on phone digits [passwordless]', [
                 'agent'        => $request->input('agent_slug'),
                 'php_type'     => gettype($request->input('phone')),
                 'present'      => $request->has('phone'),

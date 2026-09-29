@@ -11,6 +11,13 @@ $loc            = $loc ?? [];
 $canonicalUrl   = $canonicalUrl ?? url()->current();
 $summary        = $summary ?? '';
 
+// "{$filterNoun}" is a PHP PARSE ERROR: ?? is not allowed inside complex
+// string interpolation, and a parse error kills the entire compiled view, so every
+// URL rendered by this template 500s rather than degrading. Same bug that took out
+// all 1,891 /market-stats URLs. Resolve it once, here, then interpolate a plain
+// variable. (The ?? uses OUTSIDE interpolation, in concatenation, are legal and stay.)
+$filterNoun     = $filterPhrase ?? $h1;
+
 // ---- per-page SEO ----
 if ($filterType === 'hub') {
     $metaTitle = "Condos For Sale in {$locationLabel} | {$currentMonth} | Hani & Les";
@@ -18,7 +25,7 @@ if ($filterType === 'hub') {
         . " 1–4 bedroom, townhouses, pet-friendly and more. Updated daily from MLS\u{00AE}.";
 } elseif ($filterType === 'bedroom') {
     $metaTitle = "{$h1} | {$currentMonth} | BC Condos And Homes";
-    $metaDesc  = "Browse " . number_format($stats['count']) . " {$filterPhrase ?? $h1} in {$locationLabel}."
+    $metaDesc  = "Browse " . number_format($stats['count']) . " {$filterNoun} in {$locationLabel}."
         . ($stats['avg_price'] ? " Avg asking price \$" . number_format($stats['avg_price']) . "." : '')
         . " Live MLS\u{00AE} listings updated daily.";
 } elseif ($filterType === 'type') {
@@ -54,7 +61,7 @@ $breadcrumbs[] = [$h1, $canonicalUrl];
 $faqItems = [];
 if ($filterType !== 'hub') {
     $faqItems[] = [
-        'q' => "How many {$filterPhrase ?? $h1} are available?",
+        'q' => "How many {$filterNoun} are available?",
         'a' => $stats['count']
             ? "There are currently " . number_format($stats['count']) . " active " . ($filterPhrase ?? $h1)
               . " in {$locationLabel}. Listings are sourced directly from MLS\u{00AE} and updated daily."
@@ -62,7 +69,7 @@ if ($filterType !== 'hub') {
     ];
     if (!empty($stats['avg_price'])) {
         $faqItems[] = [
-            'q' => "What is the average price for {$filterPhrase ?? $h1} in {$locationLabel}?",
+            'q' => "What is the average price for {$filterNoun} in {$locationLabel}?",
             'a' => "The current average asking price for " . ($filterPhrase ?? 'these properties')
                 . " in {$locationLabel} is \$" . number_format($stats['avg_price'])
                 . ", based on active MLS\u{00AE} listings.",
