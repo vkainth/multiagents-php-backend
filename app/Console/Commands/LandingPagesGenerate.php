@@ -30,7 +30,8 @@ class LandingPagesGenerate extends Command
         {slug : agent slug}
         {--limit=0 : cap the number of areas (0 = all)}
         {--min-active=1 : skip areas with fewer than this many active listings}
-        {--dry-run : show what would be created, write nothing}';
+        {--dry-run : show what would be created, write nothing}
+        {--force : run even for an agent marked seo_managed = false}';
 
     protected $description = "Create Top Realtor landing pages for every area an agent works";
 
@@ -41,6 +42,17 @@ class LandingPagesGenerate extends Command
         if (! $agent) {
             $this->error("No agent with slug '{$slug}'");
             return self::FAILURE;
+        }
+
+        // Generic builds are out of scope. Sharene's site is one: its /neighbourhoods
+        // returns 87 areas across Surrey AND Vancouver for a Vancouver westside agent, so
+        // generating from it would produce "Top Realtor in Whalley" at a scale that reads
+        // as doorway pages. The flag lives on the agent so the next generator or audit can
+        // ask the same question without copying a denylist.
+        if (! $agent->seo_managed && ! $this->option('force')) {
+            $this->warn("'{$slug}' is marked seo_managed = false (generic build). Nothing generated.");
+            $this->line('  Pass --force if this is deliberate.');
+            return self::SUCCESS;
         }
 
         $areas = $this->fetchNeighbourhoods($slug);
