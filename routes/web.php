@@ -35,13 +35,33 @@ Route::domain('website.pixilink.com')->group(function () {
         $query = $request->getQueryString();
         $url = 'http://127.0.0.1:4000' . $path . ($query ? '?' . $query : '');
 
+        // Method and body are forwarded, not just the path. This proxy was GET-only, so
+        // every POST endpoint a region preview needs — the contact form, the funnel
+        // beacon, the auth routes — 404'd on website.pixilink.com while working fine on
+        // the custom domains, where nothing sits in front of Next. A preview whose lead
+        // form cannot submit is not a preview of the site.
+        $method  = strtoupper($request->method());
+        $headers = ['Host: website.pixilink.com'];
+        $body    = null;
+        if ($method !== 'GET' && $method !== 'HEAD') {
+            $body = $request->getContent();
+            $ct   = $request->headers->get('content-type');
+            if ($ct) $headers[] = 'Content-Type: ' . $ct;
+            $headers[] = 'Accept: ' . ($request->headers->get('accept') ?: 'application/json');
+            // The visitor's IP, so Next's rate limiters and the lead's ip_hash see the
+            // real client rather than this server talking to itself.
+            $headers[] = 'X-Forwarded-For: ' . $request->ip();
+        }
+
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HEADER => true,
-            CURLOPT_HTTPHEADER => ['Host: website.pixilink.com'],
+            CURLOPT_HTTPHEADER => $headers,
             CURLOPT_TIMEOUT => 20,
             CURLOPT_ENCODING => '',
+            CURLOPT_CUSTOMREQUEST => $method,
+            ...($body !== null ? [CURLOPT_POSTFIELDS => $body] : []),
         ]);
         $raw = curl_exec($ch);
 
@@ -109,6 +129,17 @@ Route::domain('website.pixilink.com')->group(function () {
     // above to render styled/interactive; no existing route or public_html
     // file uses this prefix, so it's safe to claim on this domain only.
     Route::get('/_next/{any}', $proxyToNextjs)->where('any', '.*');
+
+    // pixilink-web's own API routes. Laravel owns no `api/` path on this domain (its
+    // endpoints all live under `api-internal/`), so this claims nothing it was using.
+    //
+    // Without it a region preview is visibly and functionally broken in ways the real
+    // domain is not: /api/resize-img 404s, which is why Saeed's headshot appeared in the
+    // About section (raw /storage/ URL) but nowhere the avatar helper is used — the nav
+    // bar, the hero circle, the footer and the sticky bar all route portraits through the
+    // resizer. /api/contact, /api/me and /api/sold-gate-event 404 for the same reason, so
+    // the preview could not capture a lead, show sign-in state, or record funnel events.
+    Route::match(['get', 'post'], '/api/{any}', $proxyToNextjs)->where('any', '.*');
 });
 
 /* 
