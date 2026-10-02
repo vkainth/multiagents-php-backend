@@ -77,7 +77,7 @@ TXT;
     /**
      * @return array<int,string> Human-readable violations; empty means it passes.
      */
-    public static function validate(string $text): array
+    public static function validate(string $text, bool $checkLength = true, ?int $minWords = null): array
     {
         $problems = [];
         $plain = trim(strip_tags($text));
@@ -107,9 +107,19 @@ TXT;
             $problems[] = 'exclamation mark';
         }
 
-        $words = str_word_count($plain);
-        if ($words < self::MIN_WORDS) $problems[] = "too short ({$words} words, minimum " . self::MIN_WORDS . ')';
-        if ($words > self::MAX_WORDS) $problems[] = "too long ({$words} words, maximum " . self::MAX_WORDS . ')';
+        // Taglines are one line and would fail the paragraph length rule by design, so
+        // they are checked for spelling, vocabulary and tone but not for length.
+        if ($checkLength) {
+            // The floor is overridable because it has to be. A building we know six facts
+            // about cannot honestly fill the 138 words the established copy averages —
+            // demanding it would force the model to pad, and padding is precisely where
+            // the invented pet policies came from. Shorter and true beats longer and
+            // guessed.
+            $floor = $minWords ?? self::MIN_WORDS;
+            $words = str_word_count($plain);
+            if ($words < $floor) $problems[] = "too short ({$words} words, minimum {$floor})";
+            if ($words > self::MAX_WORDS) $problems[] = "too long ({$words} words, maximum " . self::MAX_WORDS . ')';
+        }
 
         return $problems;
     }

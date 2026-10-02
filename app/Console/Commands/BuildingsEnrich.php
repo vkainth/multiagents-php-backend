@@ -94,6 +94,7 @@ class BuildingsEnrich extends Command
                 ->get(['postalcode', 'amenity', 'suite_no', 'yearbuilt']);
 
             if ($listings->isEmpty()) continue;
+            if (($row->id ?? '') === '') { $this->warn('  skip — building has no primary key'); continue; }
 
             $update = [];
 
@@ -130,7 +131,12 @@ class BuildingsEnrich extends Command
 
             if (! $dry) {
                 $update['updated'] = now();
-                $b->table('buildings')->where('intid', $row->intid)->update($update);
+                // Key on id, the actual primary key. intid is NULL for every
+                // discovery-auto building, and Laravel turns where('intid', null) into
+                // WHERE intid IS NULL — which matched all 1,446 rows on every iteration
+                // and overwrote the lot with whichever building was processed last. The
+                // symptom was all 1,446 sharing one identical amenity string.
+                $b->table('buildings')->where('id', $row->id)->update($update);
             }
         }
 
