@@ -18,8 +18,8 @@ Schedule::command('agent:import-testimonials')->weeklyOn(1, '02:00')->withoutOve
 // the feed is the city's, not ours to hammer.
 Schedule::command('developments:import')->weeklyOn(2, '03:30')->withoutOverlapping();
 
-// Newly-discovered buildings arrive with a name, a city and a strata number and nothing
-// else. Without this they simply stay that way — the 1,446 already in the table were all
-// bare until it was run by hand. Daily, after the overnight MLS import has landed, so a
-// building discovered today is populated by morning rather than whenever someone notices.
-Schedule::command('buildings:enrich')->dailyAt('04:30')->withoutOverlapping();
+// buildings:enrich is deliberately NOT scheduled — run it by hand:
+//   /opt/cpanel/ea-php83/root/usr/bin/php artisan buildings:enrich
+// It is idempotent (every write is guarded on the field being empty), so re-running it
+// costs nothing. The consequence of leaving it unscheduled is that newly-discovered
+// buildings stay bare until someone runs it.
