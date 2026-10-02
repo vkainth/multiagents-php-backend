@@ -113,7 +113,13 @@ class BillingRunMonthly extends Command
 
                 $this->line("  {$agent->slug}: {$invoice->invoice_number} " . Invoice::formatMoney($invoice->total_cents));
 
-                if (! $this->option('no-charge')) {
+                // Paused means do not touch the card. The invoice above is still built,
+                // finalised and numbered, so the balance accrues and the period is on
+                // record - pausing collection is not the same as forgiving it.
+                if ($settings->billingPauseActive()) {
+                    $until = $settings->billingPauseEndsAt()?->toDateString();
+                    $this->warn("  {$agent->slug}: {$invoice->invoice_number} issued, charging PAUSED until {$until}");
+                } elseif (! $this->option('no-charge')) {
                     $this->attemptCharge($invoice, $stripe, $pdf);
                 }
             } catch (\Throwable $e) {
@@ -149,6 +155,17 @@ class BillingRunMonthly extends Command
             // leads would be penalising a customer for our own inaction — and the clock
             // would have started on the issue date, which may be weeks earlier.
             if (! $invoice->sent_at) {
+                continue;
+            }
+
+            // A paused site is skipped here as well as at the charge above. Retrying the
+            // card, and eventually withholding leads, over an invoice we CHOSE not to
+            // collect would punish a client for our own decision. The ageing clock is not
+            // reset: once the pause lapses the invoice is as overdue as it really is.
+            $chaseSettings = $invoice->agent?->settings;
+            if ($chaseSettings && $chaseSettings->billingPauseActive()) {
+                $until = $chaseSettings->billingPauseEndsAt()?->toDateString();
+                $this->line("  {$invoice->invoice_number}: charging paused until {$until} - not chased");
                 continue;
             }
 

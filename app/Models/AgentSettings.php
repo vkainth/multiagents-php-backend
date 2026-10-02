@@ -19,9 +19,37 @@ class AgentSettings extends Model
         'licensed_since', 'languages', 'faqs_json', 'disable_sticky_bar', 'site_config', 'team_name',
     ];
 
+    /**
+     * How long a billing pause lasts before charging resumes on its own.
+     *
+     * The cap is the policy, not a per-site choice: a pause is a 30-day delay, and the
+     * only way to extend one is to pause again deliberately. Nothing has to run to end
+     * it — the window simply stops applying, so a forgotten cron cannot leave a client
+     * uncharged indefinitely.
+     */
+    public const BILLING_PAUSE_DAYS = 30;
+
+    /** True while card charging is paused for this site. */
+    public function billingPauseActive(): bool
+    {
+        return $this->billingPauseEndsAt()?->isFuture() ?? false;
+    }
+
+    /** When the current pause lapses, or null if the site is not paused. */
+    public function billingPauseEndsAt(): ?\Illuminate\Support\Carbon
+    {
+        if (! $this->billing_paused_at) {
+            return null;
+        }
+
+        return \Illuminate\Support\Carbon::parse($this->billing_paused_at)
+            ->addDays(self::BILLING_PAUSE_DAYS);
+    }
+
     protected function casts(): array
     {
         return [
+            'billing_paused_at'    => 'datetime',
             'featured_listing_ids' => 'array',
             'social_links'         => 'array',
             'lead_routing'         => 'array',

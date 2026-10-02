@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Internal;
 use App\Http\Controllers\Controller;
 use App\Models\Agent;
 use App\Models\BillingAddon;
+use App\Models\AgentSettings;
 use App\Models\Invoice;
 use App\Services\InvoicePdf;
 use App\Services\InvoiceService;
@@ -85,6 +86,11 @@ class AdminInvoiceApiController extends Controller
             // this site is never cut off, so the operator must be able to SEE that from
             // the invoice rather than discover it by wondering why nothing happened.
             'never_restrict' => (bool) ($inv->agent?->settings?->billing_never_restrict),
+            // Same reasoning as never_restrict: this silently changes what happens to an
+            // unpaid invoice, so the operator must be able to see it ON the invoice.
+            'charging_paused'    => (bool) ($inv->agent?->settings?->billingPauseActive()),
+            'charging_paused_at' => optional($inv->agent?->settings?->billing_paused_at)->toDateTimeString(),
+            'charging_resumes'   => optional($inv->agent?->settings?->billingPauseEndsAt())->toDateString(),
         ]);
     }
 
@@ -106,6 +112,11 @@ class AdminInvoiceApiController extends Controller
             'status'         => $i->status,
             'agent_id'       => $i->agent_id,
             'agent_slug'     => $i->agent?->slug,
+            // Carried on every invoice row, not just show(): an invoice sitting open
+            // with no charge attempt looks identical to a billing failure unless the
+            // list itself says the charging was paused on purpose.
+            'charging_paused'  => (bool) ($i->agent?->settings?->billingPauseActive()),
+            'charging_resumes' => optional($i->agent?->settings?->billingPauseEndsAt())->toDateString(),
             'bill_to_name'   => $i->bill_to_name,
             'bill_to_email'  => $i->bill_to_email,
             'issue_date'     => $i->issue_date?->toDateString(),
@@ -213,6 +224,30 @@ class AdminInvoiceApiController extends Controller
 
                 case 'send':
                     return $this->sendInvoice($inv);
+
+                // Pause / resume CARD CHARGING for the site this invoice belongs to.
+                // Invoices keep being generated either way — this stops collection, not
+                // accounting, so the balance still accrues and the period stays on record.
+                case 'pause_charging':
+                case 'resume_charging':
+                    $settings = $inv->agent?->settings;
+                    if (! $settings) {
+                        return response()->json(['error' => 'No settings for this agent'], 422);
+                    }
+                    $pausing = $req->input('action') === 'pause_charging';
+                    $settings->billing_paused_at = $pausing ? now() : null;
+                    $settings->save();
+
+                    $note = $pausing
+                        ? 'Charging paused until ' . $settings->billingPauseEndsAt()?->toDateString()
+                          . ' (' . AgentSettings::BILLING_PAUSE_DAYS . ' days); invoices still issued.'
+                        : 'Charging resumed.';
+                    // Written to the invoice as well, because "why was this never charged"
+                    // is asked of the invoice, not of the settings table.
+                    $inv->notes = trim(($inv->notes ? $inv->notes . "\n" : '')
+                        . now()->toDateString() . ' - ' . $note);
+                    $inv->save();
+                    break;
 
                 default:
                     return response()->json(['error' => 'Unknown action'], 422);
