@@ -5239,6 +5239,71 @@ class AgentDataController extends Controller
     /**
      * POST /api-internal/admin/agents/{id}/landing-pages
      */
+    /**
+     * GET /api-internal/admin/agents/{id}/signup-attempts
+     *
+     * Who tried to create an account and what stopped them. Built because a failed
+     * signup previously left only "422 118" in an access log, and identifying that as
+     * the terms checkbox meant byte-counting validation messages against the response
+     * size. Counts said people were failing; nothing said why.
+     *
+     * Successes are included so the view shows a RATE. Four completions out of ten
+     * attempts is a different story from four completions.
+     */
+    public function adminSignupAttempts(Request $req, $agentId): JsonResponse
+    {
+        // config('app.admin_api_secret'), NOT app.admin_secret. The latter is not defined
+        // anywhere (config/app.php:103 binds ADMIN_API_SECRET to admin_api_secret), so it
+        // resolves to '' and the comparison can never pass. Several older admin methods
+        // in this file still check the wrong key — worth a sweep, but not silently here.
+        $expected = (string) config('app.admin_api_secret');
+        if ($expected === '' || $req->header('X-Admin-Secret') !== $expected) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $agent = is_numeric($agentId)
+            ? Agent::find((int) $agentId)
+            : Agent::where('slug', $agentId)->first();
+        if (! $agent) return response()->json(['error' => 'Agent not found'], 404);
+
+        $days  = min(365, max(1, (int) $req->query('days', 30)));
+        $since = now()->subDays($days);
+
+        $base = \Illuminate\Support\Facades\DB::table('signup_attempts')
+            ->where('created_at', '>=', $since)
+            ->where(function ($q) use ($agent) {
+                $q->where('agent_id', $agent->id)->orWhere('agent_slug', $agent->slug);
+            });
+
+        $byReason = (clone $base)->selectRaw('reason, count(*) c')
+            ->groupBy('reason')->orderByDesc('c')->get()
+            ->map(fn ($r) => ['reason' => $r->reason, 'count' => (int) $r->c])->values();
+
+        $total     = (clone $base)->count();
+        $succeeded = (clone $base)->where('reason', 'success')->count();
+
+        $recent = (clone $base)->orderByDesc('id')->limit(100)->get()
+            ->map(fn ($r) => [
+                'id'          => (int) $r->id,
+                'email'       => $r->email,
+                'reason'      => $r->reason,
+                'status_code' => (int) $r->status_code,
+                'source'      => $r->source,
+                'created_at'  => $r->created_at,
+            ])->values();
+
+        return response()->json([
+            'agent_slug'    => $agent->slug,
+            'days'          => $days,
+            'total'         => $total,
+            'succeeded'     => $succeeded,
+            'failed'        => $total - $succeeded,
+            'success_rate'  => $total > 0 ? round($succeeded / $total * 100, 1) : null,
+            'by_reason'     => $byReason,
+            'recent'        => $recent,
+        ]);
+    }
+
     public function adminLandingPagesCreate(Request $req, int $agentId): JsonResponse
     {
         if ($req->header('X-Admin-Secret') !== config('app.admin_secret')) {

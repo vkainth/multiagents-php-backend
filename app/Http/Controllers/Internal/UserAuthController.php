@@ -209,6 +209,7 @@ class UserAuthController extends Controller
         $regKey = 'register:' . sha1($regIp);
         if (\Illuminate\Support\Facades\RateLimiter::tooManyAttempts($regKey, 5)) {
             $seconds = \Illuminate\Support\Facades\RateLimiter::availableIn($regKey);
+            $this->recordSignupAttempt('rate_limited', $request->input('agent_slug'), $request->input('email'), 429, null, 'passwordless');
             return response()->json([
                 'message' => 'Too many registration attempts. Please try again in ' . ceil($seconds / 60) . ' minute(s).',
             ], 429);
@@ -663,6 +664,38 @@ class UserAuthController extends Controller
             return \Illuminate\Support\Facades\DB::table('agents')->where('id', $user->agent_id)->value('slug');
         } catch (\Throwable $e) {
             return null;
+        }
+    }
+
+    /**
+     * Record a signup attempt and why it ended as it did.
+     *
+     * Added because a failed signup previously left only an access-log line — "422 118"
+     * — and identifying that as the terms checkbox meant byte-counting every possible
+     * validation message against the response size. Counts alone could not say WHY.
+     *
+     * Only what the person submitted: email and the reason. Never a half-typed field.
+     */
+    private function recordSignupAttempt(
+        string $reason,
+        ?string $agentSlug,
+        ?string $email,
+        int $statusCode = 422,
+        ?int $agentId = null,
+        ?string $source = null
+    ): void {
+        try {
+            \Illuminate\Support\Facades\DB::table('signup_attempts')->insert([
+                'agent_id'    => $agentId,
+                'agent_slug'  => $agentSlug ? mb_substr($agentSlug, 0, 80) : null,
+                'email'       => $email ? mb_substr(trim($email), 0, 191) : null,
+                'reason'      => $reason,
+                'status_code' => $statusCode,
+                'source'      => $source,
+                'created_at'  => now(),
+            ]);
+        } catch (\Throwable $e) {
+            // Never let instrumentation break a signup.
         }
     }
 
@@ -1419,7 +1452,10 @@ class UserAuthController extends Controller
         }
         \Illuminate\Support\Facades\RateLimiter::hit($regKey, 600); // 10-minute window
 
-        $request->validate([
+        // validate() throws, so the reason has to be caught here or it is lost. The
+        // response is rethrown untouched — this only observes.
+        try {
+            $request->validate([
             'email'         => 'required|email',
             'terms'         => 'required|accepted',
             'app_url'       => 'nullable|string|max:300',
@@ -1442,7 +1478,18 @@ class UserAuthController extends Controller
             'terms.accepted'  => 'You must agree to the terms to continue.',
             'phone.required'  => 'A phone number is required to create an account.',
             'phone.min'       => 'Please enter a valid phone number.',
-        ]);
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $field  = array_key_first($e->errors()) ?: 'unknown';
+            $reason = match ($field) {
+                'terms' => 'terms',
+                'email' => 'email_invalid',
+                'phone' => 'phone_format',
+                default => 'invalid_' . $field,
+            };
+            $this->recordSignupAttempt($reason, $request->input('agent_slug'), $request->input('email'), 422, null, 'passwordless');
+            throw $e;
+        }
 
         // Resolve agent — mandatory for per-site isolation.
         $agent = $this->requireAgent($request);
@@ -1455,6 +1502,7 @@ class UserAuthController extends Controller
             ->where('agent_id', $agent->id)
             ->exists();
         if ($emailTaken) {
+            $this->recordSignupAttempt('email_taken', $request->input('agent_slug'), $request->input('email'), 422, $agent->id, 'passwordless');
             return response()->json([
                 'message' => 'The given data was invalid.',
                 'errors'  => ['email' => ['An account with this email already exists.']],
@@ -1493,6 +1541,7 @@ class UserAuthController extends Controller
             ]);
 
             $this->logFunnelEvent('phone_invalid', $request->input('agent_slug'));
+            $this->recordSignupAttempt('phone_digits', $request->input('agent_slug'), $request->input('email'), 422, null, 'passwordless');
 
             return response()->json([
                 'message' => 'The given data was invalid.',
@@ -1500,6 +1549,9 @@ class UserAuthController extends Controller
             ], 422);
         }
         $regCountryCode  = $request->input('phone_country_code') ?: '+1';
+        // Recorded alongside the failures so the admin shows a rate, not just a pile
+        // of problems - 4 of 10 attempts completing reads very differently from 4.
+        $this->recordSignupAttempt('success', $request->input('agent_slug'), $request->input('email'), 201, $agent->id, 'passwordless');
         $user = User::create([
             'agent_id'          => $agent->id,
             'name'              => $fullName,

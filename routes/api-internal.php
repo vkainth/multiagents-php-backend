@@ -299,6 +299,9 @@ Route::prefix('admin')->middleware([\App\Http\Middleware\VerifyAdminSecret::clas
 
     Route::get('agents/{id}/ai-pages', [AdminInternalController::class, 'listAiPages'])->where('id', '[a-zA-Z0-9_-]+');
 
+    // Who tried to sign up and what stopped them — see adminSignupAttempts().
+    Route::get('agents/{id}/signup-attempts', [AgentDataController::class, 'adminSignupAttempts'])->where('id', '[a-zA-Z0-9_-]+');
+
     Route::get('agents/{id}/landing-pages', [AgentDataController::class, 'adminLandingPagesList'])->where('id', '[a-zA-Z0-9_-]+');
     Route::post('agents/{id}/landing-pages', [AgentDataController::class, 'adminLandingPagesCreate'])->where('id', '[a-zA-Z0-9_-]+');
     Route::put('agents/{id}/landing-pages/{pageId}', [AgentDataController::class, 'adminLandingPagesUpdate'])->where('id', '[0-9]+')->where('pageId', '[0-9]+');
