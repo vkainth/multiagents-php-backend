@@ -1602,6 +1602,22 @@ class AgentDataController extends Controller
             $suiteSizes = data_get($bcnExtra, 'api_data.data.building.suite_sizes') ?: null;
         } catch (\Throwable $e) {}
 
+        // Lifetime sold count for this strata. Drives the building page's link to
+        // /building/{slug}/sell, which 404s under five sales — without this the page
+        // cannot tell whether that link resolves, and stats.sold_count is a 12-month
+        // window, so it says nothing about lifetime depth.
+        $soldTotalAllTime = 0;
+        try {
+            if (! $isPreConstruction && $building->strata_no) {
+                $soldTotalAllTime = (int) Listings::withoutGlobalScopes()
+                    ->where('strata_no', $building->strata_no)
+                    ->whereNotNull('soldprice_2')
+                    ->where('soldprice_2', '>', 0)
+                    ->where('sold_date', '>', '1990-01-01')
+                    ->count();
+            }
+        } catch (\Throwable $e) {}
+
         // Agent sold count (last 24 months, same strata)
         $agentSoldCount = 0;
         try {
@@ -1812,6 +1828,9 @@ class AgentDataController extends Controller
             'developer'                => $developer,
             'suite_sizes'              => $suiteSizes,
             'agent_sold_count'         => $agentSoldCount,
+            'sold_total_all_time'      => $soldTotalAllTime,
+            // Mirrors the five-sale floor in buildingSellStats and sellEligibleBuildings.
+            'has_sell_page'            => $soldTotalAllTime >= 5,
         ]);
     }
 
@@ -2008,6 +2027,72 @@ class AgentDataController extends Controller
                 'sold_24m'         => $agentSold24,
             ],
         ]);
+    }
+
+    /**
+     * Slugs of this agent's buildings that have enough sold history to carry a
+     * /building/{slug}/sell page. Exists so sitemap-building-sell.xml can list only
+     * URLs that resolve: the sell route 404s under five recorded sales, and a sitemap
+     * full of 404s is worse than no sitemap at all.
+     *
+     * Scoped with the same city + subarea_whitelist rule featuredBuildings uses, which
+     * is what keeps three sites from each publishing a page for the same building —
+     * the route itself is permissive (like the building page), so scoping lives here.
+     *
+     * One grouped query over the agent's strata numbers rather than per-building
+     * counting: at ~2,400 buildings the latter would be 2,400 round trips.
+     */
+    public function sellEligibleBuildings(string $slug): JsonResponse
+    {
+        $agent = Agent::with(['territories'])->where('slug', $slug)->first();
+        if (! $agent) return response()->json(['error' => 'Agent not found'], 404);
+
+        $cities = $agent->territories->pluck('city')->filter()->unique()->values()->toArray();
+        if (empty($cities)) return response()->json(['buildings' => []]);
+
+        $settingsRow = DB::table('agent_settings')->where('agent_id', $agent->id)->first();
+        $whitelist = ($settingsRow && $settingsRow->subarea_whitelist)
+            ? json_decode($settingsRow->subarea_whitelist, true) : null;
+
+        $payload = Cache::remember('agent_sell_eligible_' . $agent->id, 3600, function () use ($cities, $whitelist) {
+            $rows = Buildings::whereIn('city', $cities)
+                ->when(is_array($whitelist) && count($whitelist), fn($q) => $q->whereIn('subarea', $whitelist))
+                ->whereNotNull('strata_no')
+                ->where('strata_no', '!=', '')
+                ->get(['slug', 'strata_no']);
+
+            $strata = $rows->pluck('strata_no')->filter()->unique()->values()->toArray();
+            if (empty($strata)) return [];
+
+            // chunked so the IN list stays a sane size on the wire
+            $counts = [];
+            foreach (array_chunk($strata, 800) as $chunk) {
+                $part = Listings::withoutGlobalScopes()
+                    ->selectRaw('strata_no, COUNT(*) as n')
+                    ->whereIn('strata_no', $chunk)
+                    ->whereNotNull('soldprice_2')
+                    ->where('soldprice_2', '>', 0)
+                    ->where('sold_date', '>', '1990-01-01')
+                    ->groupBy('strata_no')
+                    ->pluck('n', 'strata_no')
+                    ->toArray();
+                $counts += $part;
+            }
+
+            $out = [];
+            foreach ($rows as $r) {
+                $n = (int) ($counts[$r->strata_no] ?? 0);
+                // Same five-sale floor buildingSellStats enforces. Kept as a literal in
+                // both places deliberately: they are one decision, and a shared constant
+                // that drifted would silently sitemap 404s.
+                if ($n >= 5 && $r->slug) {
+                    $out[] = ['slug' => $r->slug, 'sold_total' => $n];
+                }
+            }
+            return $out;
+        });
+
+        return response()->json(['buildings' => $payload, 'count' => count($payload)]);
     }
 
     /**
