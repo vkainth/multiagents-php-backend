@@ -44,6 +44,10 @@ Route::prefix('agent')->group(function () {
         ->where('listingSlug', '[a-z0-9A-Z\-]+');
     Route::get('{slug}/buildings', [AgentDataController::class, 'featuredBuildings'])
         ->where('slug', '[a-z0-9\-]+');
+    // Declared before the bare building route so the literal suffix wins the match.
+    Route::get('{slug}/building/{buildingSlug}/sell-stats', [AgentDataController::class, 'buildingSellStats'])
+        ->where('slug', '[a-z0-9\-]+')
+        ->where('buildingSlug', '[a-z0-9\-]+');
     Route::get('{slug}/building/{buildingSlug}', [AgentDataController::class, 'buildingDetail'])
         ->where('slug', '[a-z0-9\-]+')
         ->where('buildingSlug', '[a-z0-9\-]+');

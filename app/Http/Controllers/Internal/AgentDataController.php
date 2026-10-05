@@ -1816,6 +1816,201 @@ class AgentDataController extends Controller
     }
 
     /**
+     * Seller-intent stats for one building, computed from the FULL sold history in
+     * boards.listings (2018-11 onward, ~292k sales) rather than the 12-month window
+     * buildingDetail uses. Powers /building/{slug}/sell, whose job is to answer
+     * "what is my unit worth and who has actually sold one" — questions a 12-month
+     * average cannot answer for a building that turns over a few times a year.
+     *
+     * Keyed on strata_no, like every other building->MLS join in this controller.
+     * internal_building_id is NOT the key: MySQL coerces slug strings to integers and
+     * silently matches the wrong rows. Pre-construction buildings have no strata_no
+     * and therefore no history, so they 404 rather than render an empty page.
+     *
+     * Deliberately returns AGGREGATES ONLY — no per-listing sold prices. Individual
+     * sold prices for other brokerages' listings are gated behind registration
+     * (see the sold-price gate on listing pages); an ungated per-sale list here would
+     * route around that gate. Averages are already public on the building page.
+     */
+    public function buildingSellStats(string $slug, string $buildingSlug): JsonResponse
+    {
+        // php.ini sets serialize_precision=100, so json_encode renders 99.6 as
+        // 99.599999999999994315658113919198513031005859375. PHP's own default is -1
+        // (shortest round-trip, lossless). Scoped to this request rather than fixed
+        // globally because every other endpoint already ships floats this way and
+        // changing it app-wide is the user's call, not a side effect of this feature.
+        ini_set('serialize_precision', '-1');
+
+        $agent = Agent::where('slug', $slug)->first();
+        if (! $agent) return response()->json(['error' => 'Agent not found'], 404);
+
+        $building = Buildings::withoutGlobalScopes()
+            ->where('slug', $buildingSlug)
+            ->where(function ($q) {
+                $q->whereNull('board')->orWhere('board', '!=', 'Victoria Real Estate Board');
+            })
+            ->first();
+        if (! $building) return response()->json(['error' => 'Building not found'], 404);
+
+        $strata = trim((string) ($building->strata_no ?? ''));
+        if ($strata === '') return response()->json(['error' => 'No sold history'], 404);
+
+        $rows = Listings::withoutGlobalScopes()
+            ->where('strata_no', $strata)
+            ->whereNotNull('soldprice_2')
+            ->where('soldprice_2', '>', 0)
+            ->where('sold_date', '>', '1990-01-01')
+            ->get([
+                'soldprice_2', 'listprice_2', 'listprice', 'bedrooms', 'bathstotal',
+                'livingarea', 'livingarea_2', 'sold_date', 'list_date', 'dom',
+                'agent_id', 'agent2_id', 'agent3_id',
+            ]);
+
+        // Five is the floor the /sell route gates on. Below it an "average" is one or
+        // two sales wearing a statistic's clothes, and the page would say less than the
+        // building page already does — which is how a useful page becomes a doorway.
+        $total = $rows->count();
+        if ($total < 5) {
+            return response()->json(['error' => 'Insufficient sold history', 'sold_total' => $total], 404);
+        }
+
+        $sqftOf = function ($r): int {
+            $raw = (string) ($r->livingarea_2 ?: $r->livingarea ?: '0');
+            return (int) str_replace(',', '', $raw);
+        };
+        $domOf = function ($r): ?int {
+            if (($r->dom ?? 0) > 0) return (int) $r->dom;
+            if (! $r->list_date || ! $r->sold_date) return null;
+            $a = strtotime((string) $r->list_date);
+            $b = strtotime((string) $r->sold_date);
+            if (! $a || ! $b || $b < $a) return null;
+            return (int) floor(($b - $a) / 86400);
+        };
+        $avgInt = fn($c) => $c->isEmpty() ? null : (int) round($c->avg());
+
+        $prices = $rows->map(fn($r) => (int) $r->soldprice_2)->filter()->sort()->values();
+        $median = $prices->isEmpty() ? null
+            : ($prices->count() % 2
+                ? (int) $prices[intdiv($prices->count(), 2)]
+                : (int) round(($prices[$prices->count() / 2 - 1] + $prices[$prices->count() / 2]) / 2));
+
+        // listprice_2 is the current/final list price, listprice the original. Ratio uses
+        // the final one so a relisting does not read as a deep discount.
+        $ratios = $rows->map(function ($r) {
+            $l = (int) ($r->listprice_2 ?: $r->listprice);
+            return $l > 0 ? ((int) $r->soldprice_2) / $l : null;
+        })->filter();
+
+        $perSqft = $rows->map(function ($r) use ($sqftOf) {
+            $s = $sqftOf($r);
+            return $s > 250 ? ((int) $r->soldprice_2) / $s : null;
+        })->filter();
+
+        $doms = $rows->map($domOf)->filter(fn($d) => $d !== null && $d >= 0);
+
+        $cut12 = now()->subMonths(12)->format('Y-m-d');
+        $cut24 = now()->subMonths(24)->format('Y-m-d');
+        $last12  = $rows->filter(fn($r) => $r->sold_date >= $cut12);
+        $prior12 = $rows->filter(fn($r) => $r->sold_date < $cut12 && $r->sold_date >= $cut24);
+        $a12  = $avgInt($last12->map(fn($r) => (int) $r->soldprice_2));
+        $a24  = $avgInt($prior12->map(fn($r) => (int) $r->soldprice_2));
+
+        // Per-bedroom is the figure a seller actually wants: a building average blends a
+        // 1-bed and a 3-bed into a number that describes neither. Suppressed under 2
+        // sales for the same reason the page itself is gated at 5.
+        $byBedroom = $rows->groupBy(fn($r) => (int) $r->bedrooms)
+            ->filter(fn($g) => $g->count() >= 2)
+            ->map(function ($g) use ($avgInt, $perSqft, $sqftOf) {
+                $ps = $g->map(function ($r) use ($sqftOf) {
+                    $s = $sqftOf($r);
+                    return $s > 250 ? ((int) $r->soldprice_2) / $s : null;
+                })->filter();
+                return [
+                    'count'      => $g->count(),
+                    'avg_price'  => $avgInt($g->map(fn($r) => (int) $r->soldprice_2)),
+                    'low'        => (int) $g->min('soldprice_2'),
+                    'high'       => (int) $g->max('soldprice_2'),
+                    'avg_sqft'   => $avgInt($g->map($sqftOf)->filter(fn($s) => $s > 250)),
+                    'per_sqft'   => $ps->isEmpty() ? null : (int) round($ps->avg()),
+                ];
+            })
+            ->sortKeys()
+            ->map(fn($v, $k) => $v + ['beds' => (int) $k])
+            ->values();
+
+        $byYear = $rows->groupBy(fn($r) => (int) substr((string) $r->sold_date, 0, 4))
+            ->map(fn($g, $y) => [
+                'year'      => (int) $y,
+                'count'     => $g->count(),
+                'avg_price' => (int) round($g->avg('soldprice_2')),
+            ])
+            ->sortKeys()
+            ->values();
+
+        // The agent's own track record in THIS building — the one claim on the page that
+        // is about the realtor rather than the market, and the only honest answer to
+        // "who should list my unit here". Checks all three agent slots because a
+        // co-listed sale is still their sale (same rule as is_own_listing).
+        $mlsIds = DB::table('agent_mls_ids')->where('agent_id', $agent->id)->pluck('mls_id')->toArray();
+        $agentSold = 0;
+        $agentSold24 = 0;
+        if (! empty($mlsIds)) {
+            $mine = $rows->filter(fn($r) => in_array($r->agent_id, $mlsIds, false)
+                || in_array($r->agent2_id, $mlsIds, false)
+                || in_array($r->agent3_id, $mlsIds, false));
+            $agentSold   = $mine->count();
+            $agentSold24 = $mine->filter(fn($r) => $r->sold_date >= $cut24)->count();
+        }
+
+        $addr = trim(implode(' ', array_filter([
+            $building->street_no, $building->street_dir, $building->street_name, $building->street_type,
+        ])));
+
+        return response()->json([
+            'building' => [
+                'id'          => (string) $building->id,
+                'name'        => $building->name,
+                'slug'        => $building->slug,
+                'address'     => $addr !== '' ? $addr : ($building->geo_address ?: null),
+                'city'        => $building->city,
+                'subarea'     => $building->subarea ?: null,
+                'strata_no'   => $strata,
+                // yearbuilt is a varchar and unknown reads as the string "0000", which is
+                // truthy — a plain ternary ships year_built: 0 to the page.
+                'year_built'  => ((int) $building->yearbuilt) > 1800 ? (int) $building->yearbuilt : null,
+                'units'       => ((int) $building->units_in_strata) > 0 ? (int) $building->units_in_strata
+                                  : (((int) $building->units_in_development) > 0 ? (int) $building->units_in_development : null),
+            ],
+            'sold' => [
+                'total'            => $total,
+                'first_year'       => (int) substr((string) $rows->min('sold_date'), 0, 4),
+                'last_year'        => (int) substr((string) $rows->max('sold_date'), 0, 4),
+                'avg_price'        => $avgInt($prices),
+                'median_price'     => $median,
+                'low_price'        => (int) $prices->first(),
+                'high_price'       => (int) $prices->last(),
+                'avg_dom'          => $avgInt($doms),
+                'sale_to_list_pct' => $ratios->isEmpty() ? null : round($ratios->avg() * 100, 1),
+                'per_sqft'         => $perSqft->isEmpty() ? null : (int) round($perSqft->avg()),
+                'last_12m_count'   => $last12->count(),
+                'last_12m_avg'     => $a12,
+                'prior_12m_count'  => $prior12->count(),
+                'prior_12m_avg'    => $a24,
+                // Only meaningful when both windows hold enough sales to average.
+                'yoy_pct'          => ($a12 && $a24 && $last12->count() >= 3 && $prior12->count() >= 3)
+                                        ? round((($a12 - $a24) / $a24) * 100, 1) : null,
+                'by_bedroom'       => $byBedroom,
+                'by_year'          => $byYear,
+            ],
+            'agent' => [
+                'name'             => $agent->name ?? null,
+                'sold_in_building' => $agentSold,
+                'sold_24m'         => $agentSold24,
+            ],
+        ]);
+    }
+
+    /**
      * Market stats for agent's territory.
      */
     public function marketStats(string $slug): JsonResponse
