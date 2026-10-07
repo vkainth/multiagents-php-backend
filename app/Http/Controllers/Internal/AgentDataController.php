@@ -155,6 +155,20 @@ class AgentDataController extends Controller
         $page     = max(1, (int) $req->query('page', 1));
         $limit    = min(250, max(1, (int) $req->query('limit', 24)));
 
+        // Deep OFFSET is expensive no matter how good the index is: MySQL still sorts and
+        // walks every skipped row. The 6 Oct 2026 scraper was requesting offsets up to
+        // 17,750 across 13 different sort orders, a crawl space of page x sort x month that
+        // is effectively infinite and that nothing legitimate visits — robots.txt already
+        // disallows ?page=, ?sort= and ?view=list, these URLs appear in no sitemap, and the
+        // traffic came from 2,886 distinct IPs spoofing Chrome user-agents.
+        //
+        // Answering beyond this depth with an empty page costs one cheap COUNT instead of a
+        // 55-second sort, and a real visitor paging that far has long since been better
+        // served by filtering.
+        $maxOffset   = 2000;
+        $offsetAsked = ($page - 1) * $limit;
+        $tooDeep     = $offsetAsked > $maxOffset;
+
         $priceCol = $status === 'Sold' ? 'soldprice_2' : 'listprice_2';
 
         $q = Listings::withoutGlobalScopes()
@@ -203,13 +217,25 @@ class AgentDataController extends Controller
         if ($priceReduced && $status === 'Active') {
             $q->whereColumn('original_price', '>', 'listprice_2')->where('listprice_2', '>', 0);
         }
+        // Both date filters below MUST stay sargable — half-open range on the bare column,
+        // never a function wrapping it.
+        //
+        // These were DATE_FORMAT(sold_date,'%Y-%m') = ? and whereYear(sold_date, ?). Wrapping
+        // the column in a function makes the `sold_date` index unusable, so every request
+        // full-scanned 683k rows. On 6 Oct 2026 a distributed scraper walking
+        // ?page=N&sort=X&status=sold stacked 43 copies of this query, the oldest 55 seconds
+        // old, and that alone was the server's entire load problem. A range predicate hits
+        // the index instead.
         $month = $req->query('month'); // e.g. "2026-04" — filter sold listings to a calendar month
         if ($month && $status === 'Sold' && preg_match('/^\d{4}-\d{2}$/', $month)) {
-            $q->whereRaw("DATE_FORMAT(sold_date, '%Y-%m') = ?", [$month]);
+            $monthStart = $month . '-01';
+            $monthEnd   = date('Y-m-d', strtotime($monthStart . ' +1 month'));
+            $q->where('sold_date', '>=', $monthStart)->where('sold_date', '<', $monthEnd);
         }
         $year = (int) $req->query('year', 0);
         if ($year >= 2000 && $year <= 2100 && $status === 'Sold') {
-            $q->whereYear('sold_date', $year);
+            $q->where('sold_date', '>=', sprintf('%04d-01-01', $year))
+              ->where('sold_date', '<', sprintf('%04d-01-01', $year + 1));
         }
 
         $minYear = (int) $req->query('min_year', 0);
@@ -304,7 +330,7 @@ class AgentDataController extends Controller
 
         $suiteFilterActive = $status === 'Active' && ($withSuite || $twoSuites || $coachHome || $lanewayHouse || $legalSuite);
 
-        $buildPayload = function () use ($q, $page, $limit, $allSearch, $suiteFilterActive) {
+        $buildPayload = function () use ($q, $page, $limit, $allSearch, $suiteFilterActive, $tooDeep) {
             // The pagination COUNT was the slowest thing on the platform. EXPLAIN showed
             // MySQL picking the single-column `status` index, examining 341,710 of the
             // table's 683,420 rows and discarding 98.7% of them (filtered: 1.32) — 8.6s
@@ -357,7 +383,12 @@ class AgentDataController extends Controller
             // date sort the optimizer walks the date index and stops at 50 rows, which is
             // already optimal (~4ms) and forcing the hint made it ~60ms. Narrow, because
             // the evidence is narrow.
-            if ($suiteFilterActive && ! $allSearch) {
+            if ($tooDeep) {
+                // Past $maxOffset: answer with an empty page rather than sorting and
+                // discarding thousands of rows. `total` is still real, so the UI keeps
+                // showing the true result count and the pager still renders.
+                $listings = collect();
+            } elseif ($suiteFilterActive && ! $allSearch) {
                 try {
                     $listings = (clone $q)->from(DB::raw('`listings` FORCE INDEX (idx_comps)'))
                         ->forPage($page, $limit)->get();
