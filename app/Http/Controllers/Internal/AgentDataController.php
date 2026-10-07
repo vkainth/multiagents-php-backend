@@ -177,7 +177,7 @@ class AgentDataController extends Controller
             $q->whereIn('city', $cities);
         }
         $q
-            ->select([
+            ->select(array_merge([
                 'sysid', 'listingid', 'streetaddress', 'city', 'subarea',
                 'status', 'listprice', 'listprice_2', 'soldprice', 'soldprice_2',
                 'bedrooms', 'bathstotal', 'livingarea', 'livingarea_2', 'mainpicurl', 'thumbnailurl', 'slug',
@@ -185,8 +185,17 @@ class AgentDataController extends Controller
                 'yearbuilt', 'maintenance', 'sold_date', 'list_date',
                 'original_price', 'prev_price',
                 'lotsize', 'frontage', 'finished_levels',
-                'basement', 'kitchens', 'remarks',
-            ]);
+                'basement', 'kitchens',
+            // `remarks` is a TEXT column and the only large one here. Carrying it through
+            // an ORDER BY on a non-indexed column forces the filesort to spill to an
+            // on-disk temp table, which is what made these queries take ~50s under the
+            // 6 Oct 2026 scraper rather than merely being slow.
+            //
+            // It feeds exactly one field, rental_income_hint, and BOTH of that field's
+            // consumers in ListingCard are sold-gated (`!isSold ? … : null`, lines 107-108)
+            // — so on a Sold query we were reading it, sorting it, regexing it, and then
+            // having the frontend discard it. Fetch it only where something can use it.
+            ], $status === 'Sold' ? [] : ['remarks']));
 
         if ($subareaWhitelist) {
             $q->whereIn('subarea', $subareaWhitelist);
@@ -283,7 +292,7 @@ class AgentDataController extends Controller
         }
 
         // Exclude listings with no photos - prevents blank cards in all grids.
-        $q->whereRaw("(NULLIF(mainpicurl, '') IS NOT NULL OR NULLIF(thumbnailurl, '') IS NOT NULL)");
+        $q->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')");
 
         // Sort by displayable columns. Supports both legacy single-token values
         // (newest/beds/dom/price_asc/price_desc) and explicit <field>_<dir> keys
@@ -2961,7 +2970,7 @@ class AgentDataController extends Controller
             ->whereIn('subarea', $querySubareas)
             ->where('status', 'Active')
             ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','home_style'])
-            ->whereRaw("(NULLIF(mainpicurl, '') IS NOT NULL OR NULLIF(thumbnailurl, '') IS NOT NULL)")
+            ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
             ->orderByDesc('sysid')
             ->limit(12)
             ->get()
@@ -2991,7 +3000,7 @@ class AgentDataController extends Controller
             ->whereNotNull('sold_date')
             ->whereNotNull('soldprice_2')->where('soldprice_2', '>', 0)
             ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','soldprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','home_style','sold_date'])
-            ->whereRaw("(NULLIF(mainpicurl, '') IS NOT NULL OR NULLIF(thumbnailurl, '') IS NOT NULL)")
+            ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
             ->orderByDesc('sold_date')
             ->limit(20)
             ->get()
@@ -3082,7 +3091,7 @@ class AgentDataController extends Controller
                 ->whereIn('type', $group['types'])
                 ->where('status', 'Active')
                 ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','home_style'])
-                ->whereRaw("(NULLIF(mainpicurl, '') IS NOT NULL OR NULLIF(thumbnailurl, '') IS NOT NULL)")
+                ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
                 ->orderByDesc('sysid')
                 ->limit(4)
                 ->get()
@@ -3095,7 +3104,7 @@ class AgentDataController extends Controller
                 ->whereNotNull('sold_date')
                 ->whereNotNull('soldprice_2')->where('soldprice_2', '>', 0)
                 ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','soldprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','home_style','sold_date'])
-                ->whereRaw("(NULLIF(mainpicurl, '') IS NOT NULL OR NULLIF(thumbnailurl, '') IS NOT NULL)")
+                ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
                 ->orderByDesc('sold_date')
                 ->limit(4)
                 ->get()
@@ -3305,7 +3314,7 @@ class AgentDataController extends Controller
             ->where('status', 'Sold')
             ->whereNotNull('sold_date')
             ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','soldprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','sold_date'])
-            ->whereRaw("(NULLIF(mainpicurl, '') IS NOT NULL OR NULLIF(thumbnailurl, '') IS NOT NULL)")
+            ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
             ->orderByDesc('sold_date')
             ->limit(50)
             ->get();
