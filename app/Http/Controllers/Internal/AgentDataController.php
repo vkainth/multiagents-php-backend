@@ -2021,6 +2021,44 @@ class AgentDataController extends Controller
             $agentSold24 = $mine->filter(fn($r) => $r->sold_date >= $cut24)->count();
         }
 
+        /*
+            Currently-listed inventory, for the buyer page. Deliberately SUPPLEMENTARY, not
+            the foundation: measured across randy's 2,222 strata buildings, 27% have zero
+            active listings and another 42% have only one or two, so a buyer page built on
+            live inventory would be empty or threadbare for roughly seven in ten buildings.
+            The sold history carries the page; this block adds "what is available right now"
+            and, more usefully, lets the page compare ASKING prices against what units in
+            this building actually achieve.
+
+            `remarks` is not selected here for the same reason it is skipped on Sold queries
+            in featuredListings — it is the one TEXT column and nothing here reads it.
+        */
+        $activeRows = Listings::withoutGlobalScopes()
+            ->where('strata_no', $strata)
+            ->where('status', 'Active')
+            ->get(['listprice_2', 'listprice', 'bedrooms', 'livingarea', 'livingarea_2', 'list_date', 'dom', 'maintenance']);
+
+        $activePrices = $activeRows->map(fn($r) => (int) ($r->listprice_2 ?: $r->listprice))->filter()->sort()->values();
+        $activePsf = $activeRows->map(function ($r) use ($sqftOf) {
+            $s = $sqftOf($r);
+            $p = (int) ($r->listprice_2 ?: $r->listprice);
+            return ($s > 250 && $p > 0) ? $p / $s : null;
+        })->filter();
+        $activeDom = $activeRows->map($domOf)->filter(fn($d) => $d !== null && $d >= 0);
+
+        $activeByBedroom = $activeRows
+            ->filter(fn($r) => (int) ($r->listprice_2 ?: $r->listprice) > 0)
+            ->groupBy(fn($r) => (int) $r->bedrooms)
+            ->map(fn($g) => [
+                'count'     => $g->count(),
+                'avg_price' => (int) round($g->avg(fn($r) => (int) ($r->listprice_2 ?: $r->listprice))),
+                'low'       => (int) $g->min(fn($r) => (int) ($r->listprice_2 ?: $r->listprice)),
+                'high'      => (int) $g->max(fn($r) => (int) ($r->listprice_2 ?: $r->listprice)),
+            ])
+            ->sortKeys()
+            ->map(fn($v, $k) => $v + ['beds' => (int) $k])
+            ->values();
+
         $addr = trim(implode(' ', array_filter([
             $building->street_no, $building->street_dir, $building->street_name, $building->street_type,
         ])));
@@ -2065,6 +2103,35 @@ class AgentDataController extends Controller
                 'name'             => $agent->name ?? null,
                 'sold_in_building' => $agentSold,
                 'sold_24m'         => $agentSold24,
+            ],
+            'active' => [
+                'count'        => $activeRows->count(),
+                // Strata fees, from the listings themselves. Backs the "why is the fee so
+                // high" question with this building's own numbers instead of generalities —
+                // the per-square-foot figure is the one that makes a fee comparable at all,
+                // since a big suite paying more is not the same as an expensive building.
+                'strata_fee_avg' => $avgInt($activeRows->map(fn($r) => (float) ($r->maintenance ?? 0))->filter(fn($m) => $m > 0)),
+                'strata_fee_low' => (function () use ($activeRows) {
+                    $f = $activeRows->map(fn($r) => (float) ($r->maintenance ?? 0))->filter(fn($m) => $m > 0);
+                    return $f->isEmpty() ? null : (int) round($f->min());
+                })(),
+                'strata_fee_high' => (function () use ($activeRows) {
+                    $f = $activeRows->map(fn($r) => (float) ($r->maintenance ?? 0))->filter(fn($m) => $m > 0);
+                    return $f->isEmpty() ? null : (int) round($f->max());
+                })(),
+                'strata_fee_psf' => (function () use ($activeRows, $sqftOf) {
+                    $v = $activeRows->map(function ($r) use ($sqftOf) {
+                        $s = $sqftOf($r); $m = (float) ($r->maintenance ?? 0);
+                        return ($s > 250 && $m > 0) ? $m / $s : null;
+                    })->filter();
+                    return $v->isEmpty() ? null : round($v->avg(), 2);
+                })(),
+                'low_price'    => $activePrices->isEmpty() ? null : (int) $activePrices->first(),
+                'high_price'   => $activePrices->isEmpty() ? null : (int) $activePrices->last(),
+                'avg_price'    => $avgInt($activePrices),
+                'per_sqft'     => $activePsf->isEmpty() ? null : (int) round($activePsf->avg()),
+                'avg_days_on'  => $avgInt($activeDom),
+                'by_bedroom'   => $activeByBedroom,
             ],
         ]);
     }
