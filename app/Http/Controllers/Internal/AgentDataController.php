@@ -1871,6 +1871,26 @@ class AgentDataController extends Controller
             'sold_total_all_time'      => $soldTotalAllTime,
             // Mirrors the five-sale floor in buildingSellStats and sellEligibleBuildings.
             'has_sell_page'            => $soldTotalAllTime >= 5,
+            /*
+                Canonical target on bccondosandhomes.com, or null when that site has no page
+                for this building.
+
+                bccondos and the agent sites render the same building from the same table, so
+                they compete with each other for the address query — and bccondos wins it,
+                being far deeper (12,766 visible words against 2,937 on the agent page) and
+                older. Pointing the agent page's canonical at bccondos consolidates the signal
+                into the site that is meant to own this query instead of splitting it three
+                ways.
+
+                NOT unconditional. bccondos serves a building only if the row predates the
+                AI discovery pass: rows with an id prefixed "disc-" (1,448 of 19,052) 404
+                there, verified by sampling — 0/4 disc slugs resolved, 4/4 normal slugs did.
+                Those stay self-canonical, because the agent site is the only page that
+                exists for them and should keep ranking.
+            */
+            'bccondos_url'             => str_starts_with((string) $building->id, 'disc-')
+                ? null
+                : 'https://www.bccondosandhomes.com/building/' . $building->slug,
         ]);
     }
 
