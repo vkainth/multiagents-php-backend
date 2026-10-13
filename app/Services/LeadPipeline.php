@@ -580,4 +580,154 @@ class LeadPipeline
             Log::warning('LeadPipeline pushPropertyViewEvent GHL error agent=' . $agent->slug . ': ' . $e->getMessage());
         }
     }
+
+    /**
+     * Push a lead into BoldTrail (kvCORE) and tag it.
+     *
+     * Fires only when agent_settings.boldtrail_enabled = true AND boldtrail_api_key is set,
+     * and guards for column existence so it is safe to deploy ahead of the migration.
+     *
+     * Three calls, because the API has no single endpoint that does all of it:
+     *   POST /contact                      create, returns the contact id
+     *   PUT  /contact/{id}/tags            apply the site tag (e.g. FFVH)
+     *   PUT  /contact/{id}/action/note     attach the enquiry detail
+     *
+     * Base URL is https://api.kvcore.com/v2/public with "Authorization: Bearer <token>",
+     * established by probing — the published docs are still a stub and carry no base URL
+     * or auth example.
+     *
+     * Tags are sent WITHOUT a leading "#". The hash is how BoldTrail writes tags in its UI;
+     * the stored values on this account are plain ("Past-Client", "import20260929-33b10"),
+     * and sending "#FFVH" would create a second, visually identical tag.
+     *
+     * Failures are swallowed and logged, like the other providers: a CRM being down must
+     * never cost us the lead, which is already saved to agent_leads before this runs.
+     */
+    public static function pushToBoldTrail(
+        \App\Models\Agent $agent,
+        array $data
+    ): void {
+        try {
+            foreach (['boldtrail_enabled', 'boldtrail_api_key'] as $col) {
+                if (! Schema::hasColumn('agent_settings', $col)) return;
+            }
+
+            $row = \Illuminate\Support\Facades\DB::table('agent_settings')
+                ->where('agent_id', $agent->id)
+                ->first(['boldtrail_enabled', 'boldtrail_api_key', 'boldtrail_tag']);
+
+            if (! $row || ! $row->boldtrail_enabled || ! $row->boldtrail_api_key) return;
+
+            $token = trim($row->boldtrail_api_key);
+            $base  = 'https://api.kvcore.com/v2/public';
+
+            $name  = trim((string) ($data['name'] ?? ''));
+            $email = trim((string) ($data['email'] ?? ''));
+            $phone = trim((string) ($data['phone'] ?? ''));
+
+            // BoldTrail keys contacts on email or phone; with neither there is nothing to
+            // create and nothing to de-duplicate against.
+            if ($email === '' && $phone === '') return;
+
+            $formType  = (string) ($data['form_type'] ?? 'contact');
+            $sourceUrl = $data['source_url'] ?? null;
+
+            // first_name / last_name, not "name": posting a single name field is accepted
+            // but silently leaves both null, so the contact shows up blank in BoldTrail.
+            // "status" is omitted entirely — it must be an integer and the API rejects
+            // any string with 422; left unset it defaults correctly.
+            $parts = preg_split('/\s+/', $name, 2);
+            $payload = array_filter([
+                'first_name'   => $parts[0] ?? ($email ?: $phone),
+                'last_name'    => $parts[1] ?? null,
+                'email'        => $email ?: null,
+                'cell_phone_1' => $phone ?: null,
+                // "source" is what the agent sees in the contact list, so it names the site
+                // rather than the form — the tag carries the site code separately.
+                'source'       => $agent->name . ' Website',
+            ], fn ($v) => $v !== null && $v !== '');
+
+            $create = Http::withToken($token)
+                ->acceptJson()
+                ->timeout(10)
+                ->post($base . '/contact', $payload);
+
+            // 409 is BoldTrail de-duplicating an identical payload, which happens on a
+            // double-submit or a retry. The contact already exists, so this is a no-op,
+            // not a failure — logging it as one would train the agent to ignore the log.
+            if ($create->status() === 409) {
+                Log::info('BoldTrail duplicate suppressed', ['agent_id' => $agent->id, 'email' => $email]);
+                return;
+            }
+
+            if (! $create->successful()) {
+                Log::warning('BoldTrail contact create failed', [
+                    'agent_id' => $agent->id,
+                    'status'   => $create->status(),
+                    'body'     => substr($create->body(), 0, 400),
+                ]);
+                return;
+            }
+
+            $body      = $create->json();
+            $contactId = $body['id'] ?? $body['data']['id'] ?? null;
+            if (! $contactId) {
+                Log::warning('BoldTrail create returned no contact id', [
+                    'agent_id' => $agent->id,
+                    'body'     => substr($create->body(), 0, 400),
+                ]);
+                return;
+            }
+
+            // Tag. Non-fatal: a contact that exists untagged is still a lead the agent has.
+            $tag = trim((string) ($row->boldtrail_tag ?? ''));
+            if ($tag !== '') {
+                $tagRes = Http::withToken($token)->acceptJson()->timeout(10)
+                    ->put($base . '/contact/' . $contactId . '/tags', [
+                        // Objects, not strings: ["FFVH"] is rejected with
+                        // "tags.0.name field is required".
+                        'tags' => [['name' => ltrim($tag, '#')]],
+                    ]);
+                if (! $tagRes->successful()) {
+                    Log::warning('BoldTrail tag failed', [
+                        'agent_id' => $agent->id, 'contact_id' => $contactId,
+                        'status' => $tagRes->status(), 'body' => substr($tagRes->body(), 0, 300),
+                    ]);
+                }
+            }
+
+            // Note carrying what the contact record itself cannot hold.
+            $noteLines = ['Website enquiry: ' . $formType];
+            foreach ([
+                'Message'  => $data['message'] ?? null,
+                'Property' => $data['listing_address'] ?? $data['property_address'] ?? null,
+                'Source'   => $sourceUrl,
+            ] as $label => $value) {
+                if (! empty($value)) $noteLines[] = $label . ': ' . $value;
+            }
+
+            if (count($noteLines) > 1) {
+                $noteRes = Http::withToken($token)->acceptJson()->timeout(10)
+                    ->put($base . '/contact/' . $contactId . '/action/note', [
+                        // The field is "details"; "note" returns 422.
+                        'details' => implode("\n", $noteLines),
+                    ]);
+                if (! $noteRes->successful()) {
+                    Log::warning('BoldTrail note failed', [
+                        'agent_id' => $agent->id, 'contact_id' => $contactId,
+                        'status' => $noteRes->status(), 'body' => substr($noteRes->body(), 0, 300),
+                    ]);
+                }
+            }
+
+            Log::info('BoldTrail lead pushed', [
+                'agent_id' => $agent->id, 'contact_id' => $contactId,
+                'tag' => $tag, 'form_type' => $formType,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('BoldTrail push threw', [
+                'agent_id' => $agent->id, 'error' => substr($e->getMessage(), 0, 300),
+            ]);
+        }
+    }
 }

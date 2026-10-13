@@ -2595,6 +2595,7 @@ class AgentDataController extends Controller
         ];
         LeadPipeline::pushToFollowUpBoss($agent, $pipelineData);
         LeadPipeline::pushToGoHighLevel($agent, $pipelineData);
+        LeadPipeline::pushToBoldTrail($agent, $pipelineData);
         LeadPipeline::pushToLofty($agent, $pipelineData);
 
         return response()->json(['success' => true]);
@@ -4475,6 +4476,7 @@ class AgentDataController extends Controller
         ];
         \App\Services\LeadPipeline::pushToFollowUpBoss($agent, $pipelineData);
         \App\Services\LeadPipeline::pushToGoHighLevel($agent, $pipelineData);
+        \App\Services\LeadPipeline::pushToBoldTrail($agent, $pipelineData);
         \App\Services\LeadPipeline::pushToLofty($agent, $pipelineData);
 
         return response()->json(['subscribed' => true]);

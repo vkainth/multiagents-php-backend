@@ -532,6 +532,13 @@ class UserController extends Controller
                                                 'form_type'        => 'w1',
                                                 'property_address' => $listing_address ?: null,
                                         ]);
+                                        \App\Services\LeadPipeline::pushToBoldTrail($showAgent, [
+                                                'name'             => $showName,
+                                                'email'            => $emailaddress,
+                                                'phone'            => $phonenumber,
+                                                'form_type'        => 'w1',
+                                                'property_address' => $listing_address ?: null,
+                                        ]);
                                 }
                         } catch (\Throwable $crmErr) {
                                 \Log::warning('request_showing CRM push failed: ' . $crmErr->getMessage());
@@ -801,6 +808,7 @@ class UserController extends Controller
                                                 }
                                                 \App\Services\LeadPipeline::pushToFollowUpBoss($aqAgent, $aqData);
                                                 \App\Services\LeadPipeline::pushToGoHighLevel($aqAgent, $aqData);
+                                                \App\Services\LeadPipeline::pushToBoldTrail($aqAgent, $aqData);
                                         }
                                 } catch (\Throwable $crmErr) {
                                         \Log::warning('ask_question CRM push failed: ' . $crmErr->getMessage());
