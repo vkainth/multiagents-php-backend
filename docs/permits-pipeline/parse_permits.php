@@ -39,7 +39,7 @@ function parseReport(string $text, string $sourceFile): array
 
         // Row 1 of the body carries address, permit number, category and value.
         foreach ($lines as $l) {
-            if (preg_match('/^\s*(.+?)\s{2,}LOT:.*?\s(\w+\d{2}-\d{4,6})\s+(.+?)\s+\$([\d,]+\.\d{2})/', $l, $m)) {
+            if (preg_match('/^\s*(.+?)\s+LOT:?.*?\s(\w+\d{2}-\d{4,6})\s+(.+?)\s+\$([\d,]+\.\d{2})/', $l, $m)) {
                 $rec['address']         = trim($m[1]);
                 $rec['permit_no']       = trim($m[2]);
                 $rec['permit_category'] = trim($m[3]);
@@ -50,7 +50,19 @@ function parseReport(string $text, string $sourceFile): array
         // Fallbacks when the row wrapped differently.
         if (!$rec['permit_no'] && preg_match('/\b([A-Z]{3,4}\d{2}-\d{4,6})\b/', $c, $m)) $rec['permit_no'] = $m[1];
         if (!$rec['value'] && preg_match('/\$([\d,]+\.\d{2})/', $c, $m)) $rec['value'] = (float) str_replace(',', '', $m[1]);
-        if (!$rec['address'] && preg_match('/^\s*([0-9][^\n]*?)\s{2,}LOT:/m', $c, $m)) $rec['address'] = trim($m[1]);
+        if (!$rec['address'] && preg_match('/^\s*([0-9][^\n]*?)\s+LOT:?/m', $c, $m)) $rec['address'] = trim($m[1]);
+        // A long address wraps: "S1 - 72 SPRINGER" on the first line, "AVE" on the next at
+        // the left margin (ordinary continuation lines are indented into the legal-description
+        // column instead). Stitch the two back together.
+        if ($rec['address'] && preg_match('/^\s*\S.*
+(\S[^
+]{0,24})\s*$/m', $c, $mw)) {
+            $cont = trim($mw[1]);
+            if ($cont !== '' && preg_match('/^[A-Z0-9 .\\-]{2,24}$/', $cont)
+                && !preg_match('/^(LOT|LOTS|PLAN|GROUP|DISTRICT|R\d|CD|Applicant|Contractor|Description)\b/i', $cont)) {
+                $rec['address'] = trim($rec['address'] . ' ' . $cont);
+            }
+        }
 
         // "(Residential)" / "(Commercial)" followed by the unit count on the same line.
         if (preg_match('/\((Residential|Commercial|Industrial|Institutional)\)\s+(\d+)/', $c, $m)) {
@@ -62,7 +74,7 @@ function parseReport(string $text, string $sourceFile): array
 
         // The value is right-aligned at the end of a line that also holds other columns,
         // so anchoring to a whole line never matched and left every record null.
-        if (preg_match('/\s(New|Alteration|Addition|Demolition|Repair|Replacement)\s*$/m', $c, $m))
+        if (preg_match('/\s(New Sub Permit|New|Alteration|Addition|Demolition|Repair|Replacement)\s*$/m', $c, $m))
             $rec['type_of_change'] = trim($m[1]);
         if (preg_match('/^\s{6,}([A-Z][A-Z0-9\-]{0,8})\s*$/m', $c, $m)) $rec['zone'] = trim($m[1]);
 
