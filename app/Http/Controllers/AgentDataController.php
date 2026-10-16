@@ -434,7 +434,7 @@ class AgentDataController extends Controller
                     . "Email: " . ($data['email'] ?? 'not provided') . "\n"
                     . "Message: " . ($data['message'] ?? 'none') . "\n"
                     . "Property: " . ($data['listing_address'] ?? 'none') . "\n",
-                    fn ($m) => $m->to($notifyEmail)->subject("New Lead — {$data['name']}")
+                    fn ($m) => $m->to($notifyEmail)->cc($agent->settings?->leadNotificationCc() ?: [])->subject("New Lead — {$data['name']}")
                 );
             } catch (\Throwable $e) {
                 // Log but don't fail the request

@@ -511,7 +511,7 @@ class UserController extends Controller
                                                                 . "Property: " . ($listing_address ?: 'N/A') . "\n"
                                                                 . str_repeat('-', 44) . "\n"
                                                                 . "View leads: https://website.pixilink.com/admin/agents/{$showAgent->id}/leads\n",
-                                                                fn ($m) => $m->to($showNotify)->subject("[W1 Showing] New Lead - {$showName}")
+                                                                fn ($m) => $m->to($showNotify)->cc($showAgent->settings?->leadNotificationCc() ?: [])->subject("[W1 Showing] New Lead - {$showName}")
                                                         );
                                                 } catch (\Throwable $mailErr) {
                                                         \Log::warning('request_showing agent notify failed: ' . $mailErr->getMessage());

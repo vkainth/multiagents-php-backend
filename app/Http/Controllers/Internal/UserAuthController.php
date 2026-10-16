@@ -373,7 +373,7 @@ class UserAuthController extends Controller
                         . "Source: " . ($request->headers->get('referer') ?? '—') . "\n"
                         . str_repeat('-', 44) . "\n"
                         . "View leads: https://website.pixilink.com/admin/agents/{$agent->id}/leads\n",
-                        fn ($m) => $m->to($regNotifyEmail)
+                        fn ($m) => $m->to($regNotifyEmail)->cc($agent->settings?->leadNotificationCc() ?: [])
                             ->from(config('mail.lead_from.address'), config('mail.lead_from.name'))
                             ->subject('[New Registration] ' . ($fullName ?: $user->email))
                     );
@@ -1660,7 +1660,7 @@ class UserAuthController extends Controller
                         . "Source: {$regSrcLabel}\n"
                         . str_repeat('-', 44) . "\n"
                         . "View leads: https://website.pixilink.com/admin/agents/{$agent->id}/leads\n",
-                        fn ($m) => $m->to($regNotifyEmail)
+                        fn ($m) => $m->to($regNotifyEmail)->cc($agent->settings?->leadNotificationCc() ?: [])
                             ->from(config('mail.lead_from.address'), config('mail.lead_from.name'))
                             ->subject('[New Registration] ' . ($fullName ?: $user->email))
                     );

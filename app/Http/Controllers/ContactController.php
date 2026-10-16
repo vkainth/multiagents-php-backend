@@ -118,7 +118,7 @@ class ContactController extends Controller
 
                 Mail::raw(
                     $body,
-                    fn($m) => $m->to($notifyEmail)->subject("[Contact Form] New Lead — " . ($name ?: $data['email']))
+                    fn($m) => $m->to($notifyEmail)->cc($agent->settings?->leadNotificationCc() ?: [])->subject("[Contact Form] New Lead — " . ($name ?: $data['email']))
                 );
             } catch (\Throwable $mailErr) {
                 Log::warning('ContactController: mail failed for agent ' . $agent->slug . ': ' . $mailErr->getMessage());

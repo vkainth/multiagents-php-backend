@@ -2542,7 +2542,7 @@ class AgentDataController extends Controller
             try {
                 \Illuminate\Support\Facades\Mail::raw(
                     $body,
-                    fn ($m) => $m->to($notifyEmail)->from(config('mail.lead_from.address'), config('mail.lead_from.name'))->subject("[{$typeLabel}] New Lead \xe2\x80\x94 {$subjectName}")
+                    fn ($m) => $m->to($notifyEmail)->cc($agent->settings?->leadNotificationCc() ?: [])->from(config('mail.lead_from.address'), config('mail.lead_from.name'))->subject("[{$typeLabel}] New Lead \xe2\x80\x94 {$subjectName}")
                 );
             } catch (\Throwable $mailErr) {
                 \Illuminate\Support\Facades\Log::warning('Contact mail failed', ['err' => $mailErr->getMessage()]);

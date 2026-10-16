@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class AgentSettings extends Model
 {
     protected $fillable = [
-        'agent_id', 'custom_domain', 'notification_email', 'notification_phone',
+        'agent_id', 'custom_domain', 'notification_email', 'notification_email_cc', 'notification_phone',
         'featured_listing_ids', 'social_links', 'ga4_id', 'fb_pixel_id',
         'fub_enabled', 'fub_api_key', 'ghl_enabled', 'ghl_api_key', 'ghl_location_id', 'ghl_source_label', 'lofty_enabled', 'lofty_api_key', 'lead_routing', 'intro_video_url',
         'google_place_id', 'seo_noindex', 'subarea_whitelist',
@@ -121,5 +121,26 @@ class AgentSettings extends Model
     public function agent(): BelongsTo
     {
         return $this->belongsTo(Agent::class);
+    }
+
+    /**
+     * Extra recipients for LEAD notification mail, as a CC list.
+     *
+     * Separate from notification_email on purpose — that field doubles as the Stripe
+     * customer email and the invoice bill-to, so it has to stay a single address.
+     * This one is lead-mail only and may hold several, comma separated.
+     */
+    public function leadNotificationCc(): array
+    {
+        $raw = trim((string) ($this->notification_email_cc ?? ''));
+        if ($raw === '') return [];
+        $out = [];
+        foreach (preg_split('/[,;\s]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) as $e) {
+            $e = trim($e);
+            if (filter_var($e, FILTER_VALIDATE_EMAIL)) $out[] = $e;
+        }
+        // Never CC the primary — Laravel would address the same mailbox twice.
+        $primary = strtolower(trim((string) $this->notification_email));
+        return array_values(array_unique(array_filter($out, fn($e) => strtolower($e) !== $primary)));
     }
 }
