@@ -133,6 +133,7 @@ class ContactController extends Controller
         LeadPipeline::pushToFollowUpBoss($agent, $pipelineData);
         LeadPipeline::pushToGoHighLevel($agent, $pipelineData);
         LeadPipeline::pushToBoldTrail($agent, $pipelineData);
+        LeadPipeline::smsAgentOnLead($agent, $pipelineData);
         LeadPipeline::pushToLofty($agent, $pipelineData);
 
         return response()->json(['success' => true]);

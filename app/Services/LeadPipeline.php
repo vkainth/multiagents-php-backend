@@ -730,4 +730,85 @@ class LeadPipeline
             ]);
         }
     }
+
+    /**
+     * Text the agent when a lead arrives.
+     *
+     * Added because email alone was not reaching Saeed. Diagnosis on 16 Oct 2026: the
+     * notification emails were being generated, accepted by SendGrid and DELIVERED to his
+     * Zoho mailbox — SendGrid's activity log shows "delivered" for every one — but across
+     * nine messages over six days there were ZERO opens. Mail that is delivered and never
+     * read is indistinguishable, from the agent's side, from mail that was never sent. SMS
+     * removes that failure mode for the one event that is time-critical.
+     *
+     * Fires only when agent_settings.notification_phone is set, so it is opt-in per agent
+     * and silently inert for anyone without a number.
+     *
+     * Never throws: a lead is already saved to agent_leads before this runs, and an SMS
+     * provider outage must not cost the lead or break the signup response.
+     */
+    public static function smsAgentOnLead(
+        \App\Models\Agent $agent,
+        array $data,
+        ?int $leadId = null
+    ): void {
+        try {
+            if (! Schema::hasColumn('agent_settings', 'notification_phone')) return;
+
+            $row = \Illuminate\Support\Facades\DB::table('agent_settings')
+                ->where('agent_id', $agent->id)
+                ->first(['notification_phone']);
+            $raw = trim((string) ($row->notification_phone ?? ''));
+            if ($raw === '') return;
+
+            // Twilio requires E.164. Numbers are entered locally ("778-883-3264"), so a
+            // bare 10-digit NANP number is assumed Canadian/US.
+            $digits = preg_replace('/\D+/', '', $raw);
+            if (strlen($digits) === 10)                                   $to = '+1' . $digits;
+            elseif (strlen($digits) === 11 && str_starts_with($digits, '1')) $to = '+' . $digits;
+            elseif (str_starts_with($raw, '+'))                           $to = '+' . $digits;
+            else return;   // not a shape we can dial — better silent than wrong
+
+            $sid   = config('services.twilio.sid');
+            $token = config('services.twilio.token');
+            $from  = config('services.twilio.from');
+            if (! $sid || ! $token || ! $from) return;
+
+            $name  = trim((string) ($data['name'] ?? ''));
+            $phone = trim((string) ($data['phone'] ?? ''));
+            $email = trim((string) ($data['email'] ?? ''));
+            $type  = (string) ($data['form_type'] ?? 'enquiry');
+
+            // Kept short and immediately actionable: who, how to reach them, and what they
+            // were looking at. Long SMS bodies split into multiple billed segments.
+            $lines = ['New lead: ' . ($name !== '' ? $name : ($email ?: 'no name'))];
+            if ($phone !== '') $lines[] = $phone;
+            if ($email !== '') $lines[] = $email;
+            $where = $data['listing_address'] ?? $data['property_address'] ?? null;
+            if ($where) $lines[] = 'Re: ' . $where;
+            $lines[] = '(' . $type . ')';
+            $body = implode("\n", $lines);
+
+            $client = new \Twilio\Rest\Client($sid, $token);
+            $msg = $client->messages->create($to, ['from' => $from, 'body' => $body]);
+
+            if (Schema::hasTable('agent_lead_sms_log')) {
+                \Illuminate\Support\Facades\DB::table('agent_lead_sms_log')->insert([
+                    'agent_lead_id' => $leadId,
+                    'agent_id'      => $agent->id,
+                    'to_phone'      => $to,
+                    'message'       => $body,
+                    'status'        => $msg->status ?? 'queued',
+                    'twilio_sid'    => $msg->sid ?? null,
+                    'created_at'    => now(),
+                    'updated_at'    => now(),
+                ]);
+            }
+            Log::info('Lead SMS sent', ['agent_id' => $agent->id, 'to' => $to, 'sid' => $msg->sid ?? null]);
+        } catch (\Throwable $e) {
+            Log::warning('Lead SMS failed', [
+                'agent_id' => $agent->id, 'error' => substr($e->getMessage(), 0, 300),
+            ]);
+        }
+    }
 }

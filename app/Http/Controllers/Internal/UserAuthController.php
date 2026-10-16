@@ -359,6 +359,7 @@ class UserAuthController extends Controller
             LeadPipeline::pushToFollowUpBoss($agent, $regData);
             LeadPipeline::pushToGoHighLevel($agent, $regData);
             LeadPipeline::pushToBoldTrail($agent, $regData);
+            LeadPipeline::smsAgentOnLead($agent, $regData);
 
             $regNotifyEmail = $agent->settings?->notification_email ?: $agent->email ?? null;
             if ($regNotifyEmail) {
@@ -1619,6 +1620,7 @@ class UserAuthController extends Controller
             LeadPipeline::pushToFollowUpBoss($agent, $regData);
             LeadPipeline::pushToGoHighLevel($agent, $regData);
             LeadPipeline::pushToBoldTrail($agent, $regData);
+            LeadPipeline::smsAgentOnLead($agent, $regData);
             LeadPipeline::pushToLofty($agent, $regData);
 
             // Agent notification email for new registration.
