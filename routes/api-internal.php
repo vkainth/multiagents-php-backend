@@ -149,6 +149,12 @@ Route::prefix('agent')->group(function () {
  */
 Route::prefix('auth')->group(function () {
     // Public (no token needed)
+    // Phone-first signup: one field, an SMS code, done. Public by design — there is no
+    // account yet. Throttled on 'visitor-auth', which keys on the number rather than the
+    // IP, so a shared NAT cannot lock out a neighbourhood and a single number cannot be
+    // used to pump SMS cost.
+    Route::post('phone-start',    [UserAuthController::class, 'phoneStart'])->middleware('throttle:visitor-auth');
+    Route::post('phone-complete', [UserAuthController::class, 'phoneComplete'])->middleware('throttle:visitor-auth');
     Route::post('register-passwordless', [UserAuthController::class, 'registerPasswordless'])->middleware('throttle:visitor-auth');
     Route::post('magic-link/send',       [UserAuthController::class, 'sendMagicLink'])->middleware('throttle:visitor-auth');
     Route::post('magic-link/verify',     [UserAuthController::class, 'verifyMagicLink'])->middleware('throttle:visitor-auth');

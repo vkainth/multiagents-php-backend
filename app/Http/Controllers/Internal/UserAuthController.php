@@ -1846,4 +1846,164 @@ class UserAuthController extends Controller
             'next_step' => $this->nextStep($user),
         ]);
     }
+
+    /**
+     * Normalise a user-entered number to E.164, or null if it cannot be one.
+     * Bare 10-digit input is treated as NANP, which is what visitors to these BC sites type.
+     */
+    private function toE164(?string $raw): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $raw);
+        if (strlen($digits) === 10) return '+1' . $digits;
+        if (strlen($digits) === 11 && str_starts_with($digits, '1')) return '+' . $digits;
+        if (strlen($digits) >= 11 && strlen($digits) <= 15 && str_starts_with(trim((string) $raw), '+')) return '+' . $digits;
+        return null;
+    }
+
+    /**
+     * Phone-first signup, step 1: send an SMS code. No account, no email, no name.
+     *
+     * The sold-price gate previously asked for first name, last name, email AND phone, on a
+     * separate page, then an SMS code. Over 90 days that ran 117,811 prompt impressions ->
+     * 210 form starts -> 15 registrations. The loss is at the FORM, not the code: otp_failed
+     * fired 4 times in that whole period, and of the people who finished the form, 62%
+     * completed SMS verification. The code step converts. The four fields in front of it do
+     * not, so they are gone.
+     */
+    public function phoneStart(Request $request): JsonResponse
+    {
+        $e164 = $this->toE164($request->input('phone'));
+        if (! $e164) {
+            return response()->json(['error' => 'Please enter a valid phone number.'], 422);
+        }
+
+        $sid  = config('services.twilio.sid');
+        $tok  = config('services.twilio.token');
+        $vsid = config('services.twilio.verify_sid');
+        if (! $sid || ! $tok || ! $vsid) {
+            return response()->json(['error' => 'Phone verification is not available right now.'], 503);
+        }
+
+        try {
+            (new \Twilio\Rest\Client($sid, $tok))
+                ->verify->v2->services($vsid)->verifications->create($e164, 'sms');
+            return response()->json(['ok' => true]);
+        } catch (\Throwable $e) {
+            logger()->warning('phoneStart failed', ['error' => substr($e->getMessage(), 0, 200)]);
+            // Twilio rejects unroutable numbers here; that is user error, not an outage.
+            return response()->json(['error' => 'We could not text that number. Please check it and try again.'], 422);
+        }
+    }
+
+    /**
+     * Phone-first signup, step 2: check the code, create or find the user, return a session.
+     *
+     * Keyed on the phone number. Name and email are never asked for — not here, not after.
+     * A verified number plus the property they were looking at is enough for an agent to
+     * make the call, and every additional field measurably costs leads.
+     *
+     * The listing context is the other half of the lead: an agent ringing a stranger is in a
+     * far better position knowing they were looking at a specific $899,000 two-bed on Kelly
+     * Avenue. It goes into the lead message so it is readable without opening the record,
+     * and is forwarded to the CRMs and the SMS alert.
+     */
+    public function phoneComplete(Request $request): JsonResponse
+    {
+        $e164 = $this->toE164($request->input('phone'));
+        $code = preg_replace('/\D+/', '', (string) $request->input('code'));
+        if (! $e164 || strlen($code) < 4) {
+            return response()->json(['error' => 'Enter the code we texted you.'], 422);
+        }
+
+        $sid  = config('services.twilio.sid');
+        $tok  = config('services.twilio.token');
+        $vsid = config('services.twilio.verify_sid');
+        if (! $sid || ! $tok || ! $vsid) {
+            return response()->json(['error' => 'Phone verification is not available right now.'], 503);
+        }
+
+        try {
+            $res = (new \Twilio\Rest\Client($sid, $tok))
+                ->verify->v2->services($vsid)->verificationChecks
+                ->create(['to' => $e164, 'code' => $code]);
+            if (($res->status ?? '') !== 'approved') {
+                return response()->json(['error' => 'That code is not right. Please try again.'], 422);
+            }
+        } catch (\Throwable $e) {
+            logger()->warning('phoneComplete check failed', ['error' => substr($e->getMessage(), 0, 200)]);
+            return response()->json(['error' => 'That code is not right, or it has expired.'], 422);
+        }
+
+        $agent = $this->resolveAgentFromRequest($request);
+        $local = substr($e164, 2);          // strip the +1 for the stored column
+        $cc    = substr($e164, 0, 2);
+
+        $user  = User::where('phone', $local)->first();
+        $isNew = false;
+        if (! $user) {
+            $isNew = true;
+            $user = new User();
+            // Phone-keyed accounts have no email, but the column is NOT NULL, so a
+            // deliberately non-routable placeholder is stored. Nothing is ever sent to it.
+            $user->email    = 'phone+' . $local . '@no-email.pixilink.invalid';
+            $user->name     = '';
+            $user->password = bcrypt(Str::random(40));
+            $user->agent_id = $agent?->id;
+        }
+        $user->phone              = $local;
+        $user->phone_country_code = $cc;
+        $user->phone_verified_at  = now();
+        $user->agreedToTerms      = 1;
+        $user->terms_accepted_at  = $user->terms_accepted_at ?: now();
+        $user->save();
+
+        if ($isNew && $agent) {
+            try {
+                // What they were looking at, as one readable line.
+                $bits = array_filter([
+                    $request->input('listing_address'),
+                    $request->input('listing_price') ? '$' . number_format((float) $request->input('listing_price')) : null,
+                    $request->input('listing_beds') ? $request->input('listing_beds') . ' bed' : null,
+                    $request->input('mls') ? 'MLS ' . $request->input('mls') : null,
+                ]);
+                $context = $bits ? implode(' — ', $bits) : null;
+
+                $row = [
+                    'agent_id'   => $agent->id,
+                    'form_type'  => 'registration',
+                    'phone'      => $local,
+                    'message'    => $context ? ('Unlocked sold price while viewing: ' . $context) : 'Unlocked a sold price.',
+                    'source_url' => substr((string) $request->input('source_url'), 0, 500) ?: null,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ];
+                if (Schema::hasColumn('agent_leads', 'user_id'))         $row['user_id'] = $user->id;
+                if (Schema::hasColumn('agent_leads', 'listing_address')) $row['listing_address'] = substr((string) $request->input('listing_address'), 0, 255) ?: null;
+                if (Schema::hasColumn('agent_leads', 'phone_verified_at')) $row['phone_verified_at'] = now();
+
+                $leadId = DB::table('agent_leads')->insertGetId($row);
+
+                $data = [
+                    'name'            => null,
+                    'phone'           => $local,
+                    'form_type'       => 'registration',
+                    'message'         => $context,
+                    'listing_address' => $request->input('listing_address'),
+                    'source_url'      => $request->input('source_url'),
+                ];
+                LeadPipeline::pushToFollowUpBoss($agent, $data);
+                LeadPipeline::pushToGoHighLevel($agent, $data);
+                LeadPipeline::pushToBoldTrail($agent, $data);
+                LeadPipeline::smsAgentOnLead($agent, $data, $leadId);
+            } catch (\Throwable $e) {
+                logger()->warning('phoneComplete lead write failed', ['error' => substr($e->getMessage(), 0, 200)]);
+            }
+        }
+
+        return response()->json([
+            'token'  => $this->createToken($user, true),
+            'is_new' => $isNew,
+            'user'   => ['id' => $user->id, 'phone' => $local],
+        ]);
+    }
 }
