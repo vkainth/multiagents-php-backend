@@ -28,7 +28,7 @@ require __DIR__.'/bcchv1/web.php';
 | is just a routing allowlist, not the data itself).
 */
 Route::domain('website.pixilink.com')->group(function () {
-    $regionSlugs = ['tricity', 'burnaby', 'sharene'];
+    $regionSlugs = ['tricity', 'burnaby', 'sharene', 'tara-shave'];
 
     $proxyToNextjs = function (\Illuminate\Http\Request $request) {
         $path = '/' . ltrim($request->path(), '/');
