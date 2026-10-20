@@ -117,7 +117,7 @@ Route::domain('website.pixilink.com')->group(function () {
     // them back to the canonical /{region}/... path. Every other agent slug
     // falls through untouched to Laravel's own /agent/{slug} dev/staging page
     // below (require __DIR__.'/bcchv1/web.php' at the top of this file).
-    $regionAgentSlugs = ['tricity', 'saeed-farhani-ppqu', 'sharene'];
+    $regionAgentSlugs = ['tricity', 'saeed-farhani-ppqu', 'sharene', 'tara-shave'];
     Route::get('/agent/{slug}/{any?}', $proxyToNextjs)
         ->where('slug', implode('|', array_map('preg_quote', $regionAgentSlugs)))
         ->where('any', '.*');
