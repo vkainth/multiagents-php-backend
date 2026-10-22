@@ -4305,7 +4305,15 @@ class AgentDataController extends Controller
                 'fub_enabled'          => (bool) $settings->fub_enabled,
                 'ghl_enabled'          => (bool) ($settings->ghl_enabled ?? false),
                 'lofty_enabled'        => (bool) ($settings->lofty_enabled ?? false),
-                'ghl_api_key'          => $settings->ghl_api_key ?? null,
+                // NEVER serialise ghl_api_key here. format() feeds the PUBLIC
+                // /api-internal/agent/{slug} endpoint, which is reachable on
+                // website.pixilink.com. The value is a GoHighLevel Private
+                // Integration Token (pit-...) used as a bearer token in
+                // LeadPipeline's GHL push - a write credential for the agent's
+                // CRM. It was published here and, via layout.tsx, in the rendered
+                // HTML of the agent's own site. Expose only whether one is set,
+                // matching AdminInternalController's ghl_api_key_set pattern.
+                'ghl_api_key_set'      => ! empty($settings->ghl_api_key),
                 'lead_routing'         => $settings->lead_routing,
                 'seo_noindex'          => (bool) ($settings->seo_noindex ?? false),
                 'subarea_whitelist'    => $settings->subarea_whitelist ?? null,
