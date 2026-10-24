@@ -557,6 +557,49 @@ class AgentDataController extends Controller
 
         if (! $listing) return response()->json(['error' => 'Listing not found'], 404);
 
+        /*
+          Territory gate — same fix as buildingDetail. This endpoint also looked up
+          by slug alone, so a Surrey listing rendered on sfarahani.com (Burnaby) and
+          suburbia.ca (Tri-Cities) under the wrong agent's name and contact form.
+
+          Gated on territory CITY, not subarea_whitelist: the whitelist curates what
+          gets featured, and using it here would 404 listings genuinely in the
+          agent's own city.
+
+          THE EXCEPTION THAT MATTERS: an agent's OWN listing is never gated, even
+          outside their territory. Agents do sell outside their usual area, and that
+          sale is their track record — the same principle that already keeps own
+          sold prices ungated further down this method. Ownership is matched on
+          agent_mls_ids across all three agent slots, identical to the $isOwnListing
+          logic below; this is computed early only to avoid building photos and
+          features for a listing we are about to reject.
+
+          Agents with no territories are not gated, so a newly provisioned agent
+          does not silently 404 before their areas are filled in.
+        */
+        $terrAgent = DB::table('agents')->where('slug', $slug)->first();
+        if ($terrAgent) {
+            $terrCities = DB::table('agent_territories')
+                ->where('agent_id', $terrAgent->id)
+                ->pluck('city')->filter()
+                ->map(fn ($c) => mb_strtolower(trim($c)))->unique()->values()->toArray();
+
+            if (! empty($terrCities)) {
+                $listingCity = mb_strtolower(trim((string) $listing->city));
+                if ($listingCity !== '' && ! in_array($listingCity, $terrCities, true)) {
+                    $ownIds = DB::table('agent_mls_ids')->where('agent_id', $terrAgent->id)
+                                ->pluck('mls_id')->toArray();
+                    $isOwn = false;
+                    foreach ([$listing->agent_id, $listing->agent2_id, $listing->agent3_id] as $slot) {
+                        if (! empty($slot) && in_array($slot, $ownIds, true)) { $isOwn = true; break; }
+                    }
+                    if (! $isOwn) {
+                        return response()->json(['error' => 'Listing not in agent territory'], 404);
+                    }
+                }
+            }
+        }
+
         // Photos
         $photos = [];
         try {
@@ -824,6 +867,49 @@ class AgentDataController extends Controller
             ->first();
 
         if (! $listing) return response()->json(['error' => 'Listing not found'], 404);
+
+        /*
+          Territory gate — same fix as buildingDetail. This endpoint also looked up
+          by slug alone, so a Surrey listing rendered on sfarahani.com (Burnaby) and
+          suburbia.ca (Tri-Cities) under the wrong agent's name and contact form.
+
+          Gated on territory CITY, not subarea_whitelist: the whitelist curates what
+          gets featured, and using it here would 404 listings genuinely in the
+          agent's own city.
+
+          THE EXCEPTION THAT MATTERS: an agent's OWN listing is never gated, even
+          outside their territory. Agents do sell outside their usual area, and that
+          sale is their track record — the same principle that already keeps own
+          sold prices ungated further down this method. Ownership is matched on
+          agent_mls_ids across all three agent slots, identical to the $isOwnListing
+          logic below; this is computed early only to avoid building photos and
+          features for a listing we are about to reject.
+
+          Agents with no territories are not gated, so a newly provisioned agent
+          does not silently 404 before their areas are filled in.
+        */
+        $terrAgent = DB::table('agents')->where('slug', $slug)->first();
+        if ($terrAgent) {
+            $terrCities = DB::table('agent_territories')
+                ->where('agent_id', $terrAgent->id)
+                ->pluck('city')->filter()
+                ->map(fn ($c) => mb_strtolower(trim($c)))->unique()->values()->toArray();
+
+            if (! empty($terrCities)) {
+                $listingCity = mb_strtolower(trim((string) $listing->city));
+                if ($listingCity !== '' && ! in_array($listingCity, $terrCities, true)) {
+                    $ownIds = DB::table('agent_mls_ids')->where('agent_id', $terrAgent->id)
+                                ->pluck('mls_id')->toArray();
+                    $isOwn = false;
+                    foreach ([$listing->agent_id, $listing->agent2_id, $listing->agent3_id] as $slot) {
+                        if (! empty($slot) && in_array($slot, $ownIds, true)) { $isOwn = true; break; }
+                    }
+                    if (! $isOwn) {
+                        return response()->json(['error' => 'Listing not in agent territory'], 404);
+                    }
+                }
+            }
+        }
 
         // Building solds summary (last 90 days, same strata_no)
         $buildingSoldsSummary = null;
@@ -1393,6 +1479,38 @@ class AgentDataController extends Controller
             })
             ->first();
         if (! $building) return response()->json(['error' => 'Building not found'], 404);
+
+        /*
+          Territory gate. buildingDetail used to look a building up by slug ALONE —
+          the $slug (agent) argument was never applied — so every hub agent served
+          every building in the province. sfarahani.com (Burnaby) rendered
+          /building/quinn-by-porte-surrey-9456, a Surrey tower, under Saeed's name
+          and photo, complete with his contact form. Same for suburbia.ca.
+
+          Gating on territory CITY, deliberately not city + subarea_whitelist. The
+          whitelist exists to curate what gets featured and browsed, and using it
+          here would 404 buildings that genuinely are in the agent's city — 92 for
+          randy, 55 for tricity, 52 for saeed when measured on 23 Oct 2026.
+
+          Verified safe before shipping: all 870 buildings in Saeed's published
+          sitemap are Burnaby, so nothing he already exposes starts 404ing. The
+          sitemap set is city AND whitelist, a strict subset of city.
+
+          Agents with no territories are NOT gated — that would silently break a
+          newly provisioned agent before their areas are filled in. Showcase agents
+          never reach this route (requireNotShowcase on the page).
+        */
+        $agentRow = Agent::where('slug', $slug)->with('territories')->first();
+        if ($agentRow) {
+            $cities = $agentRow->territories->pluck('city')->filter()->unique()
+                        ->map(fn ($c) => mb_strtolower(trim($c)))->values()->toArray();
+            if (! empty($cities)) {
+                $buildingCity = mb_strtolower(trim((string) $building->city));
+                if ($buildingCity !== '' && ! in_array($buildingCity, $cities, true)) {
+                    return response()->json(['error' => 'Building not in agent territory'], 404);
+                }
+            }
+        }
 
         // Pre-construction buildings (no strata_no, or yearbuilt in future) must not
         // query MLS by strata_no — it would pull wrong cross-province listings.
