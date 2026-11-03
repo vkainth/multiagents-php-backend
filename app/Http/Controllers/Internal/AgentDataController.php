@@ -4432,6 +4432,11 @@ class AgentDataController extends Controller
                 // HTML of the agent's own site. Expose only whether one is set,
                 // matching AdminInternalController's ghl_api_key_set pattern.
                 'ghl_api_key_set'      => ! empty($settings->ghl_api_key),
+                // Agent-defined navigation, imported from the legacy menus table by
+                // port:nav. Empty for every agent that has not been migrated, and the
+                // frontend falls back to its preset array in that case, so this is
+                // additive for existing sites.
+                'nav_items'            => $this->navItemsFor($agent->id),
                 'lead_routing'         => $settings->lead_routing,
                 'seo_noindex'          => (bool) ($settings->seo_noindex ?? false),
                 'subarea_whitelist'    => $settings->subarea_whitelist ?? null,
@@ -8214,5 +8219,54 @@ class AgentDataController extends Controller
             'page'         => $page,
             'limit'        => $limit,
         ]);
+    }
+
+    /**
+     * The agent's navigation as a two-level tree, or [] when none is defined.
+     *
+     * Returned inside settings rather than as its own endpoint because every page
+     * already fetches the agent and the nav is needed on all of them; a second
+     * round trip per page for a dozen rows is not worth the separation.
+     */
+    private function navItemsFor(int $agentId): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('agent_nav_items')) {
+            return [];
+        }
+
+        $rows = \Illuminate\Support\Facades\DB::table('agent_nav_items')
+            ->where('agent_id', $agentId)
+            ->where('visible', 1)
+            ->orderBy('parent_id')
+            ->orderBy('sort_order')
+            ->get(['id', 'parent_id', 'label', 'href', 'item_type']);
+
+        if ($rows->isEmpty()) {
+            return [];
+        }
+
+        $children = [];
+        foreach ($rows as $r) {
+            if ($r->parent_id !== null) {
+                $children[$r->parent_id][] = [
+                    'label' => $r->label,
+                    'href'  => $r->href,
+                    'type'  => $r->item_type,
+                ];
+            }
+        }
+
+        $out = [];
+        foreach ($rows as $r) {
+            if ($r->parent_id !== null) continue;
+            $out[] = [
+                'label'    => $r->label,
+                'href'     => $r->href,
+                'type'     => $r->item_type,
+                'children' => $children[$r->id] ?? [],
+            ];
+        }
+
+        return $out;
     }
 }
