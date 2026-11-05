@@ -2729,6 +2729,9 @@ class AgentDataController extends Controller
             'form_type'        => $data['form_type'] ?? 'contact',
             'message'          => $leadMessage ?? null,
             'property_address' => $propertyAddress ?? null,
+            // Needed by the SMS: a showing request without its requested time is
+            // not actionable from a phone.
+            'preferred_date'   => $data['preferred_date'] ?? null,
             'source_url'       => $data['source_url'] ?? null,
         ];
         LeadPipeline::pushToFollowUpBoss($agent, $pipelineData);

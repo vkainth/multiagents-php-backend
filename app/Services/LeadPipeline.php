@@ -781,12 +781,32 @@ class LeadPipeline
 
             // Kept short and immediately actionable: who, how to reach them, and what they
             // were looking at. Long SMS bodies split into multiple billed segments.
-            $lines = ['New lead: ' . ($name !== '' ? $name : ($email ?: 'no name'))];
-            if ($phone !== '') $lines[] = $phone;
-            if ($email !== '') $lines[] = $email;
+            $who   = $name !== '' ? $name : ($email ?: 'no name');
             $where = $data['listing_address'] ?? $data['property_address'] ?? null;
-            if ($where) $lines[] = 'Re: ' . $where;
-            $lines[] = '(' . $type . ')';
+            $when  = trim((string) ($data['preferred_date'] ?? ''));
+
+            /* A showing request is time-sensitive in a way the other forms are not:
+               someone is asking to stand in a specific house on a specific day. It
+               leads with what it is, names the property, and carries the requested
+               date, so the agent can act on it without opening a laptop. Everything
+               else keeps the original compact shape. */
+            if ($type === 'showing') {
+                $lines = ['SHOWING REQUEST'];
+                if ($where) $lines[] = $where;
+                if ($when !== '') {
+                    try { $lines[] = 'Wants: ' . \Carbon\Carbon::parse($when)->format('D j M'); }
+                    catch (\Throwable $ignored) { $lines[] = 'Wants: ' . $when; }
+                }
+                $lines[] = $who;
+                if ($phone !== '') $lines[] = $phone;
+                if ($email !== '') $lines[] = $email;
+            } else {
+                $lines = ['New lead: ' . $who];
+                if ($phone !== '') $lines[] = $phone;
+                if ($email !== '') $lines[] = $email;
+                if ($where) $lines[] = 'Re: ' . $where;
+                $lines[] = '(' . $type . ')';
+            }
             $body = implode("\n", $lines);
 
             $client = new \Twilio\Rest\Client($sid, $token);

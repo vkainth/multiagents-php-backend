@@ -79,10 +79,12 @@
             <td class="label">Name</td>
             <td class="value">{{ $lead->name }}</td>
           </tr>
+          @if($lead->email)
           <tr>
             <td class="label">Email</td>
             <td class="value"><a href="mailto:{{ $lead->email }}" style="color:#178acc;">{{ $lead->email }}</a></td>
           </tr>
+          @endif
           @if($lead->phone)
           <tr>
             <td class="label">Phone</td>
@@ -127,7 +129,7 @@
           @if($lead->listing_slug)
           <tr>
             <td class="label">Listing</td>
-            <td class="value"><a href="{{ url('/listing/' . $lead->listing_slug) }}" style="color:#178acc;">{{ $lead->listing_slug }}</a></td>
+            <td class="value">{{ $lead->listing_slug }}</td>
           </tr>
           @endif
         </table>
@@ -141,7 +143,11 @@
         @endif
 
         <div class="cta">
+          @if($lead->email)
           <a href="mailto:{{ $lead->email }}?subject=Re: {{ urlencode($formLabel) }} Inquiry">Reply to {{ $lead->name }}</a>
+          @elseif($lead->phone)
+          <a href="tel:{{ preg_replace('/[^0-9+]/', '', $lead->phone) }}">Call {{ $lead->name }}</a>
+          @endif
         </div>
 
       </td>
