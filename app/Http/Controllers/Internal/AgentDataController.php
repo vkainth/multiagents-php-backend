@@ -139,6 +139,11 @@ class AgentDataController extends Controller
         $status   = $req->query('status', 'Active');
         $type     = $req->query('type');
         $subarea  = $req->query('subarea');
+        // MLS 'area' sits between city and subarea (e.g. Vancouver West spans
+        // Yaletown, Coal Harbour, Kitsilano...). It was accepted and silently
+        // ignored, so ?area=Vancouver West returned the unfiltered 7,951 rows -
+        // identical to ?area=NONSENSE123, which is how it went unnoticed.
+        $area     = $req->query('area');
         $city     = $req->query('city');
         $minPrice = (int) $req->query('min_price', 0);
         $maxPrice = (int) $req->query('max_price', 0);
@@ -214,6 +219,7 @@ class AgentDataController extends Controller
             });
         }
         if ($subarea)  $q->where('subarea', $subarea);
+        if ($area)     $q->where('area', $area);
         if ($type)     $q->where('type', $type);
         if ($minPrice) $q->where($priceCol, '>=', $minPrice);
         if ($maxPrice) $q->where($priceCol, '<=', $maxPrice);
