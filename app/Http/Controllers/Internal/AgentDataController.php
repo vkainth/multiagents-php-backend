@@ -4446,6 +4446,9 @@ class AgentDataController extends Controller
                 // frontend falls back to its preset array in that case, so this is
                 // additive for existing sites.
                 'nav_items'            => $this->navItemsFor($agent->id),
+                // Saved searches ported from pixilink_360.mls_query. Only the
+                // label/slug/count are exposed — the predicate stays server-side.
+                'saved_searches'       => $this->savedSearchesFor($agent->id),
                 'lead_routing'         => $settings->lead_routing,
                 'seo_noindex'          => (bool) ($settings->seo_noindex ?? false),
                 'subarea_whitelist'    => $settings->subarea_whitelist ?? null,
@@ -8277,5 +8280,106 @@ class AgentDataController extends Controller
         }
 
         return $out;
+    }
+
+    /** Saved searches for the nav and index page. Predicates are never exposed. */
+    private function savedSearchesFor(int $agentId): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('agent_saved_searches')) {
+            return [];
+        }
+        return \Illuminate\Support\Facades\DB::table('agent_saved_searches')
+            ->where('agent_id', $agentId)
+            ->where('visible', 1)
+            ->whereIn('status', ['ok', 'empty'])
+            ->orderBy('sort_order')
+            ->get(['label', 'slug', 'status', 'result_count'])
+            ->map(fn ($r) => [
+                'label' => $r->label,
+                'slug'  => $r->slug,
+                'count' => (int) ($r->result_count ?? 0),
+            ])->all();
+    }
+
+    /**
+     * Run one of an agent's saved searches against bridge_vancouver.
+     *
+     * The predicate was translated and validated at import time by
+     * MlsQueryTranslator (20-column allowlist, structural guard) and is stored,
+     * not supplied by the caller — the caller names a search by slug and can
+     * reach nothing else. Results are shaped like the rest of the listing API
+     * so the frontend reuses its existing types.
+     */
+    public function savedSearch(string $slug, string $searchSlug, \Illuminate\Http\Request $req): JsonResponse
+    {
+        $agent = Agent::where('slug', $slug)->first();
+        if (! $agent) return response()->json(['error' => 'Agent not found'], 404);
+
+        if (! \Illuminate\Support\Facades\Schema::hasTable('agent_saved_searches')) {
+            return response()->json(['error' => 'Not found'], 404);
+        }
+
+        $row = \Illuminate\Support\Facades\DB::table('agent_saved_searches')
+            ->where('agent_id', $agent->id)->where('slug', $searchSlug)
+            ->where('visible', 1)->first();
+
+        if (! $row || $row->predicate === null) {
+            return response()->json(['error' => 'Search not found'], 404);
+        }
+
+        $page  = max(1, (int) $req->query('page', 1));
+        $limit = min(60, max(1, (int) $req->query('limit', 24)));
+
+        $q = \Illuminate\Support\Facades\DB::connection('mysql_boards')
+            ->table('bridge_vancouver')
+            ->where('MlsStatus', 'Active')
+            ->whereRaw($row->predicate);
+
+        $total = (clone $q)->count();
+
+        $rows = $q->orderByDesc('ListPrice')
+            ->forPage($page, $limit)
+            ->get([
+                'ListingId', 'UnparsedAddress', 'City', 'MLSAreaMinor', 'ListPrice',
+                'BedroomsTotal', 'BathroomsTotalInteger', 'LivingArea', 'PropertySubType',
+                'YearBuilt', 'px_strata_no', 'ListingKey',
+            ]);
+
+        return response()->json([
+            'label'    => $row->label,
+            'total'    => $total,
+            'page'     => $page,
+            'limit'    => $limit,
+            'listings' => $rows->map(fn ($r) => [
+                'id'         => (string) $r->ListingKey,
+                'mls_no'     => $r->ListingId,
+                'address'    => $r->UnparsedAddress,
+                'city'       => $r->City,
+                'subarea'    => $r->MLSAreaMinor,
+                'status'     => 'Active',
+                'list_price' => (float) $r->ListPrice,
+                'sold_price' => null,
+                'beds'       => (int) $r->BedroomsTotal,
+                'baths'      => (float) $r->BathroomsTotalInteger,
+                'sqft'       => (int) $r->LivingArea,
+                'type'       => $r->PropertySubType,
+                'year_built' => (int) $r->YearBuilt,
+                // bridge_vancouver carries no photo column; the existing media
+                // host serves by MLS number using the same convention as listings.
+                'photo_url'  => $this->bridgePhotoUrl($r->ListingId),
+            ])->all(),
+        ]);
+    }
+
+    /** First photo for a bridge listing, by MLS number. */
+    private function bridgePhotoUrl(?string $mls): ?string
+    {
+        $mls = trim((string) $mls);
+        if ($mls === '' || strlen($mls) < 8) return null;
+        // R3119351 -> R/311/93/51/R3119351-1.jpg
+        $d = substr($mls, 1);
+        return 'https://media.pixilinkserver.com/' . $mls[0]
+             . '/' . substr($d, 0, 3) . '/' . substr($d, 3, 2) . '/' . substr($d, 5, 2)
+             . '/' . $mls . '-1.jpg';
     }
 }

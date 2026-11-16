@@ -219,6 +219,9 @@ Route::prefix('favourites')->group(function () {
 
 Route::get('regions', [AgentDataController::class, 'regions']);
 
+// One of an agent's ported saved searches, run by slug. The predicate lives in
+// agent_saved_searches and is never accepted from the caller.
+Route::get('agent/{slug}/saved-search/{searchSlug}', [AgentDataController::class, 'savedSearch']);
 Route::post('sold-gate-event', [AgentDataController::class, 'recordSoldGateEvent']);
 
 // Redeeming a team invite. Outside the admin-secret group by necessity - the recipient
