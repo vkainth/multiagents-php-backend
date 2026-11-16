@@ -2562,6 +2562,10 @@ class AgentDataController extends Controller
             'email'      => $data['email'] ?? null,
             'phone'      => $data['phone'] ?? null,
             'message'       => $leadMessage,
+            // The address is folded into message for the CRMs, but agent_leads has its
+            // own column that the admin lead list reads — left null, a showing request
+            // showed no property there even though the prospect named one.
+            'property_address' => $propertyAddress,
             'preferred_date' => $data['preferred_date'] ?? null,
             'offer_context' => $offerContext,
             'source_url'    => $data['source_url'] ?? null,
