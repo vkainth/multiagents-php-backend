@@ -839,6 +839,14 @@ class AgentDataController extends Controller
             'units_in_development' => ($mlsr?->units_in_development ?? null) ? (int) $mlsr->units_in_development : null,
             'units_in_strata'      => ($mlsr?->units_in_strata ?? null) ? (int) $mlsr->units_in_strata : null,
             'reoffice'             => $listing->reoffice ?: null,
+            /* Reciprocity/MLS® rules require the listing brokerage to be credited on
+               any listing the site does not itself hold. listingDetail returned the
+               raw 'reoffice' column while every other endpoint exposes the same value
+               as 'listed_by', so the detail page had nothing to render and silently
+               showed no attribution at all. Agent name included where present:
+               "Bill Li PREC*, Royal Pacific Riverside Realty Ltd." */
+            'listed_by'            => $listing->reoffice ?: null,
+            'listed_by_agent'      => $listing->agent_name ?: null,
             'frontage'             => $listing->frontage ? (float) $listing->frontage : null,
             'depth'                => $listing->depth ? (float) $listing->depth : null,
             'garage_size'          => $listing->garage_size ?: null,
