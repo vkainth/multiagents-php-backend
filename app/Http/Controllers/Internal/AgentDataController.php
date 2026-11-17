@@ -8355,7 +8355,10 @@ class AgentDataController extends Controller
                 'ListingId', 'UnparsedAddress', 'City', 'MLSAreaMinor', 'ListPrice',
                 'BedroomsTotal', 'BathroomsTotalInteger', 'LivingArea', 'PropertySubType',
                 'YearBuilt', 'px_strata_no', 'ListingKey',
+                'ListOfficeKey', 'ListAgentKey',
             ]);
+
+        [$offices, $agents] = $this->bridgeAttribution($rows);
 
         return response()->json([
             'label'    => $row->label,
@@ -8376,11 +8379,59 @@ class AgentDataController extends Controller
                 'sqft'       => (int) $r->LivingArea,
                 'type'       => $r->PropertySubType,
                 'year_built' => (int) $r->YearBuilt,
+                // MLS reciprocity: the listing brokerage must be credited on the
+                // search results, not only on the detail page.
+                'listed_by'       => $offices[$r->ListOfficeKey] ?? null,
+                'listed_by_agent' => $agents[$r->ListAgentKey] ?? null,
                 // bridge_vancouver carries no photo column; the existing media
                 // host serves by MLS number using the same convention as listings.
                 'photo_url'  => $this->bridgePhotoUrl($r->ListingId),
             ])->all(),
         ]);
+    }
+
+    /**
+     * Listing brokerage + listing agent names for a page of bridge_vancouver rows.
+     *
+     * MLS reciprocity requires crediting the listing brokerage wherever another
+     * brokerage's listings are displayed, which includes the search result pages,
+     * not just the detail page.
+     *
+     * Two lookups rather than a join, deliberately. bridge_vancouver.ListOfficeKey
+     * is utf8mb4_general_ci while bridge_offices.OfficeKey is utf8_general_ci, and
+     * the same mismatch exists for the agent keys. MySQL cannot use the index
+     * across that difference, so joining the two costs a full scan: measured at
+     * 5,939 ms against 58 ms for the unjoined page query. Fetching the page first
+     * and then resolving only the ~20 distinct keys it actually contains uses the
+     * indexes on two small tables (1,735 and 26,872 rows) and totals 117 ms.
+     *
+     * Returns [officeKey => name], [agentKey => name].
+     *
+     * @param  \Illuminate\Support\Collection  $rows
+     * @return array{0: array<string,string>, 1: array<string,string>}
+     */
+    private function bridgeAttribution($rows): array
+    {
+        $officeKeys = array_values(array_unique(array_filter(
+            $rows->pluck('ListOfficeKey')->all()
+        )));
+        $agentKeys = array_values(array_unique(array_filter(
+            $rows->pluck('ListAgentKey')->all()
+        )));
+
+        $offices = $officeKeys
+            ? \Illuminate\Support\Facades\DB::connection('mysql_boards')
+                ->table('bridge_offices')->whereIn('OfficeKey', $officeKeys)
+                ->pluck('OfficeName', 'OfficeKey')->all()
+            : [];
+
+        $agents = $agentKeys
+            ? \Illuminate\Support\Facades\DB::connection('mysql_boards')
+                ->table('bridge_agents')->whereIn('MemberKey', $agentKeys)
+                ->pluck('MemberFullName', 'MemberKey')->all()
+            : [];
+
+        return [$offices, $agents];
     }
 
     /** First photo for a bridge listing, by MLS number. */
