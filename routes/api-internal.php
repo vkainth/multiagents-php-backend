@@ -261,6 +261,14 @@ Route::prefix('admin')->middleware([\App\Http\Middleware\VerifyAdminSecret::clas
     Route::post('auth', [AdminInternalController::class, 'auth']);
     Route::post('auth/verify', [AdminInternalController::class, 'authVerify']);
 
+    // Password reset. Throttled per IP on top of the broker's own 60s per-address
+    // limit — the broker stops one address being mailed repeatedly, but not one
+    // caller walking a list of addresses to find which ones are admins.
+    Route::post('password/request', [AdminInternalController::class, 'passwordRequest'])
+        ->middleware('throttle:6,10');
+    Route::post('password/reset', [AdminInternalController::class, 'passwordReset'])
+        ->middleware('throttle:10,10');
+
     Route::get('agents', [AdminInternalController::class, 'agentsList']);
     Route::post('agents', [AdminInternalController::class, 'agentCreate']);
     Route::get('agents/{id}', [AdminInternalController::class, 'agentGet'])->where('id', '[a-zA-Z0-9_-]+');

@@ -240,6 +240,92 @@ class AdminInternalController extends Controller
     }
 
     /**
+     * POST /api-internal/admin/password/request
+     *
+     * Always answers 200, whatever the email. Returning "no such admin" would
+     * turn this into an oracle for which addresses hold admin accounts on a
+     * panel that administers every client site — and there are only two, so
+     * the set is small enough to be worth probing for.
+     *
+     * The broker's own 60-second throttle covers repeat sends for one address;
+     * the route carries a rate limiter for the rest.
+     */
+    public function passwordRequest(Request $req): JsonResponse
+    {
+        $email = trim((string) $req->input('email'));
+
+        if ($email === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return response()->json(['error' => 'A valid email is required'], 422);
+        }
+
+        try {
+            \Illuminate\Support\Facades\Password::broker('admins')->sendResetLink(['email' => $email]);
+        } catch (\Throwable $e) {
+            // A mail failure must not reveal whether the account exists either.
+            \Illuminate\Support\Facades\Log::warning('Admin reset link failed', [
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return response()->json([
+            'message' => 'If that address has an admin account, a reset link is on its way.',
+        ]);
+    }
+
+    /**
+     * POST /api-internal/admin/password/reset
+     *
+     * Hash::make is explicit even though Admin casts `password` to 'hashed':
+     * forceFill bypasses the cast, which would store the new password in clear.
+     */
+    public function passwordReset(Request $req): JsonResponse
+    {
+        $data = $req->only('email', 'password', 'password_confirmation', 'token');
+
+        $validator = \Illuminate\Support\Facades\Validator::make($data, [
+            'token'    => 'required|string',
+            'email'    => 'required|email',
+            'password' => 'required|string|min:12|confirmed',
+        ], [
+            // 12, not Laravel's usual 8: this unlocks every client site.
+            'password.min' => 'Use at least 12 characters.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['error' => $validator->errors()->first()], 422);
+        }
+
+        $status = \Illuminate\Support\Facades\Password::broker('admins')->reset(
+            $data,
+            function (Admin $admin, string $password) {
+                $admin->forceFill(['password' => Hash::make($password)])->save();
+
+                // Every trusted device is dropped. A reset is the one moment we
+                // might be locking out whoever had the old password, and leaving
+                // their 30-day "trust this device" cookie alive would let them
+                // straight back in past 2FA.
+                try {
+                    DB::table('trusted_devices')
+                        ->where('subject_type', 'admin')
+                        ->where('subject_id', $admin->id)
+                        ->delete();
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('Could not clear trusted devices on admin reset', [
+                        'admin_id' => $admin->id,
+                        'error'    => $e->getMessage(),
+                    ]);
+                }
+            }
+        );
+
+        if ($status === \Illuminate\Support\Facades\Password::PASSWORD_RESET) {
+            return response()->json(['message' => 'Password updated. You can sign in now.']);
+        }
+
+        return response()->json(['error' => 'That reset link is invalid or has expired.'], 422);
+    }
+
+    /**
      * GET /api-internal/admin/agents
      */
     public function agentsList(): JsonResponse

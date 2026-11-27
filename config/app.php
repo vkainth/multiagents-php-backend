@@ -54,6 +54,15 @@ return [
 
     'url' => env('APP_URL', 'http://localhost'),
 
+    /*
+     * Public base URL of the Next.js admin panel, used to build the admin
+     * password-reset link. Separate from APP_URL because the panel is not
+     * served by Laravel: Apache routes /admin on website.pixilink.com to
+     * Laravel, which has no such route, so the panel currently only answers on
+     * client custom domains. Leave unset and the link falls back to APP_URL.
+     */
+    'admin_panel_url' => env('ADMIN_PANEL_URL'),
+
     'asset_url' => env('ASSET_URL', null),
 
     /*

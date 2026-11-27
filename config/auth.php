@@ -74,6 +74,17 @@ return [
             'expire'   => 60,
             'throttle' => 60,
         ],
+
+        // Admin panel. Added 27 Nov 2026 — there was no admin broker, so an
+        // admin who lost their password had no route back in. Shorter expiry
+        // than the agent flow: this unlocks the panel that administers every
+        // client site, so a link left sitting in an inbox is worth more.
+        'admins' => [
+            'provider' => 'admins',
+            'table'    => 'admin_password_reset_tokens',
+            'expire'   => 30,
+            'throttle' => 60,
+        ],
     ],
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
