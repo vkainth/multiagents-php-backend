@@ -1,0 +1,111 @@
+# Pixilink multi-agent backend on Coolify (Docker Compose build pack).
+#   web        nginx + php-fpm :8080 — website.pixilink.com, and the internal API for sswr
+#   scheduler  Laravel schedule (replaces websitemanager's crontab on the old box)
+#
+# Settings: one Coolify Environment Variable per key below (same names as the old .env).
+# Coolify only passes variables that are named here. An empty value falls back to the
+# Laravel default, as when the key is absent from .env.
+# SUITE_FLAGS_DB_*: login for suite-flags:refresh; leave empty to use DB_*.
+#
+# The sswr app (separate Coolify resource) reaches `web` on the shared `coolify` network
+# as http://pixilink-backend:8080.
+
+x-env: &env
+  APP_NAME: ${APP_NAME}
+  APP_ENV: ${APP_ENV}
+  APP_KEY: ${APP_KEY}
+  APP_DEBUG: ${APP_DEBUG}
+  APP_URL: ${APP_URL}
+  ASSET_URL: ${ASSET_URL}
+  LOG_CHANNEL: ${LOG_CHANNEL}
+  LOG_LEVEL: ${LOG_LEVEL}
+  DB_CONNECTION: ${DB_CONNECTION}
+  DB_HOST: ${DB_HOST}
+  DB_HOST_READ_ONLY_SLAVE: ${DB_HOST_READ_ONLY_SLAVE}
+  DB_PORT: ${DB_PORT}
+  DB_DATABASE: ${DB_DATABASE}
+  DB_USERNAME: ${DB_USERNAME}
+  DB_PASSWORD: ${DB_PASSWORD}
+  DB_HOST_PIXILINK: ${DB_HOST_PIXILINK}
+  DB_USERNAME_PIXILINK: ${DB_USERNAME_PIXILINK}
+  DB_PASSWORD_PIXILINK: ${DB_PASSWORD_PIXILINK}
+  DB_DATABASE_BOARDS: ${DB_DATABASE_BOARDS}
+  DB_DATABASE_BOARDS_2: ${DB_DATABASE_BOARDS_2}
+  DB_DATABASE_MLSR: ${DB_DATABASE_MLSR}
+  DB_DATABASE_PIXILINK360: ${DB_DATABASE_PIXILINK360}
+  SUITE_FLAGS_DB_HOST: ${SUITE_FLAGS_DB_HOST}
+  SUITE_FLAGS_DB_USERNAME: ${SUITE_FLAGS_DB_USERNAME}
+  SUITE_FLAGS_DB_PASSWORD: ${SUITE_FLAGS_DB_PASSWORD}
+  CACHE_STORE: ${CACHE_STORE}
+  QUEUE_CONNECTION: ${QUEUE_CONNECTION}
+  SESSION_DRIVER: ${SESSION_DRIVER}
+  SESSION_LIFETIME: ${SESSION_LIFETIME}
+  MAIL_MAILER: ${MAIL_MAILER}
+  MAIL_HOST: ${MAIL_HOST}
+  MAIL_PORT: ${MAIL_PORT}
+  MAIL_USERNAME: ${MAIL_USERNAME}
+  MAIL_PASSWORD: ${MAIL_PASSWORD}
+  MAIL_ENCRYPTION: ${MAIL_ENCRYPTION}
+  MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS}
+  MAIL_FROM_NAME: ${MAIL_FROM_NAME}
+  SENDGRID_API_KEY: ${SENDGRID_API_KEY}
+  ADMIN_API_SECRET: ${ADMIN_API_SECRET}
+  ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET}
+  AGENT_ROUTING_MODE: ${AGENT_ROUTING_MODE}
+  BILLING_GRACE_PERIOD_DAYS: ${BILLING_GRACE_PERIOD_DAYS}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}
+  STRIPE_PRICE_HUB: ${STRIPE_PRICE_HUB}
+  STRIPE_PRICE_PERSONAL: ${STRIPE_PRICE_PERSONAL}
+  TWILIO_SID: ${TWILIO_SID}
+  TWILIO_TOKEN: ${TWILIO_TOKEN}
+  TWILIO_VERIFY_SID: ${TWILIO_VERIFY_SID}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+  GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+  OPENAI_API_KEY: ${OPENAI_API_KEY}
+  FUB_API_KEY: ${FUB_API_KEY}
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: pixilink-backend:latest
+  restart: unless-stopped
+  volumes:
+    - backend-storage:/var/www/html/storage
+
+services:
+  web:
+    <<: *app
+    environment:
+      <<: *env
+      SERVICE_FQDN_WEB_8080: ""
+    networks:
+      default:
+      coolify:
+        aliases:
+          - pixilink-backend
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/up || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  scheduler:
+    <<: *app
+    command: ["/usr/local/bin/scheduler"]
+    environment:
+      <<: *env
+      WARM_CACHE_BASE_URL: http://web:8080
+    depends_on:
+      - web
+
+volumes:
+  backend-storage:
+
+networks:
+  coolify:
+    external: true

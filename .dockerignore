@@ -1,0 +1,33 @@
+# Build context excludes — keep the image small and never ship secrets.
+.git
+.github
+.claude
+docs
+tests
+
+# Secrets: injected by Coolify at runtime
+.env
+.env.*
+
+# Installed in the image by composer
+vendor
+node_modules
+
+# Legacy PHP API with its own .env, phpinfo.php and test files; this app calls
+# the bccondosandhomes.com copy (config bcch.buildings.bcn_info_api_url), not this one.
+public/api_building
+
+# Runtime data: lives in the storage volume
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/backups
+storage/debugbar
+bootstrap/cache/*.php
+error_log
+public/error_log
+*.log
+*.bak
+*.bak_*
+*.bak-*
