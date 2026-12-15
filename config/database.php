@@ -195,6 +195,22 @@ return [
 
         ],
 
+        // refresh suite flags (suite-flags:refresh): writes bccondosandhomes.mlsr_suite_flags from
+        // pixilink_mlsr. Was a hardcoded login in the loose ~/refresh_suite_flags.php.
+        'mysql_suite_flags' => [
+            'driver' => 'mysql',
+            'host' => env('SUITE_FLAGS_DB_HOST', env('DB_HOST', '127.0.0.1')),
+            'port' => env('DB_PORT', '3306'),
+            'database' => 'bccondosandhomes',
+            'username' => env('SUITE_FLAGS_DB_USERNAME', env('DB_USERNAME', 'forge')),
+            'password' => env('SUITE_FLAGS_DB_PASSWORD', env('DB_PASSWORD', '')),
+            'charset' => 'utf8',
+            'collation' => 'utf8_general_ci',
+            'prefix' => '',
+            'strict' => false,
+            'engine' => null,
+        ],
+
         'mysql_mlsr' => [
             'driver' => 'mysql',
             'host' => env('DB_HOST_PIXILINK', '127.0.0.1'),
