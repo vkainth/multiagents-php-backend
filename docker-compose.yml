@@ -99,6 +99,7 @@ services:
     command: ["/usr/local/bin/scheduler"]
     environment:
       <<: *env
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-false}
       WARM_CACHE_BASE_URL: http://web:8080
     depends_on:
       - web
