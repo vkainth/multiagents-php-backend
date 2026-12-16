@@ -94,15 +94,10 @@ class Buildings extends Model
     public function main_image(): string
     {
         if (!empty($this->strata_no)) {
-            $photo = $this->photos()->first();
-            if (!$photo) {
-                $photo = \App\Models\CondoImages::where('strata_no', $this->strata_no)
-                    ->where('strata_no', '!=', '')
-                    ->orderBy('order')
-                    ->first();
-            }
-            if ($photo && !empty($photo->image_name)) {
-                return 'https://media.pixilinkserver.com/upload/house/images/' . $photo->image_name;
+            // boards.building_photos (R2); condo_images only while the old image server is on. [2026-12-16]
+            $url = \App\Services\BuildingPhotoUrl::first($this);
+            if ($url) {
+                return $url;
             }
         }
         return asset('frontend/images/apartment-condo-condominium-275484.jpg');

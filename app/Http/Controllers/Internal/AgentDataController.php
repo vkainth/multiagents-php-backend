@@ -415,7 +415,7 @@ class AgentDataController extends Controller
             }
 
             return [
-                'data'  => $listings->map(fn ($l) => [
+                'data'  => \App\Services\ListingPhotoUrl::prime($listings)->map(fn ($l) => [
                     'id'         => $l->sysid,
                     'mls_no'     => $l->listingid,
                     'address'    => $l->streetaddress,
@@ -430,7 +430,7 @@ class AgentDataController extends Controller
                     'beds'       => (int) $l->bedrooms,
                     'baths'      => (float) $l->bathstotal,
                     'sqft'       => (int) str_replace(",", "", (string) ($l->livingarea_2 ?: $l->livingarea ?: "0")),
-                    'photo_url'  => (str_replace('http://', 'https://', $l->mainpicurl ?: $l->thumbnailurl ?: '') ?: null),
+                    'photo_url'  => \App\Services\ListingPhotoUrl::card($l),
                     'type'       => $l->type,
                     'style'      => $l->home_style,
                     'slug'       => $l->slug,
@@ -512,7 +512,7 @@ class AgentDataController extends Controller
             $listings = $q->limit($limit)->get();
 
             return response()->json([
-                'data'  => $listings->map(fn ($l) => [
+                'data'  => \App\Services\ListingPhotoUrl::prime($listings)->map(fn ($l) => [
                     'id'               => $l->sysid,
                     'mls_no'           => $l->listingid,
                     'address'          => $l->streetaddress,
@@ -527,7 +527,7 @@ class AgentDataController extends Controller
                     'beds'             => (int) $l->bedrooms,
                     'baths'            => (float) $l->bathstotal,
                     'sqft'             => (int) str_replace(",", "", (string) ($l->livingarea_2 ?: $l->livingarea ?: "0")),
-                    'photo_url'        => (str_replace('http://', 'https://', $l->mainpicurl ?: $l->thumbnailurl ?: '') ?: null),
+                    'photo_url'        => \App\Services\ListingPhotoUrl::card($l),
                     'type'             => $l->type,
                     'style'            => $l->home_style,
                     'slug'             => $l->slug,
@@ -609,12 +609,8 @@ class AgentDataController extends Controller
         // Photos
         $photos = [];
         try {
-            $photoModels = $listing->photos()->orderBy('id')->limit(60)->get();
-            $photos = $photoModels->map(fn($p) =>
-                'https://media.pixilinkserver.com/' . ltrim(str_replace('images', '', $p->directory . $p->name), '/')
-            )->filter()->values()->toArray();
+            $photos = \App\Services\ListingPhotoUrl::gallery($listing, 60);
         } catch (\Throwable $e) { $photos = []; }
-        if (empty($photos) && $listing->mainpicurl) $photos = [$listing->mainpicurl];
 
         // Feature / amenity parsing
         $parseList = static function (?string $raw): array {
@@ -807,7 +803,7 @@ class AgentDataController extends Controller
             'beds'             => (int) $listing->bedrooms,
             'baths'            => (float) $listing->bathstotal,
             'sqft'             => (int) str_replace(",", "", (string) ($listing->livingarea_2 ?: $listing->livingarea ?: "0")),
-            'photo_url'        => (str_replace('http://', 'https://', $listing->mainpicurl ?: '') ?: null),
+            'photo_url'        => \App\Services\ListingPhotoUrl::card($listing),
             'photos'           => $photos,
             'type'             => $listing->type,
             'style'            => $listing->home_style,
@@ -963,7 +959,7 @@ class AgentDataController extends Controller
                     ->orderBy('listprice_2', 'asc')
                     ->limit(50)
                     ->get();
-                $buildingActive = $bq->map(function ($l) {
+                $buildingActive = \App\Services\ListingPhotoUrl::prime($bq)->map(function ($l) {
                     $computedDom = ($l->list_date && $l->list_date !== '0000-00-00')
                         ? (int) floor((now()->timestamp - strtotime($l->list_date)) / 86400)
                         : (isset($l->dom) && $l->dom ? (int) $l->dom : null);
@@ -981,7 +977,7 @@ class AgentDataController extends Controller
                         'beds'            => (int) $l->bedrooms,
                         'baths'           => (float) $l->bathstotal,
                         'sqft'            => (int) str_replace(',', '', (string) ($l->livingarea_2 ?: $l->livingarea ?: '0')),
-                        'photo_url'       => (str_replace('http://', 'https://', $l->mainpicurl ?: '') ?: null),
+                        'photo_url'       => \App\Services\ListingPhotoUrl::card($l),
                         'type'            => $l->type,
                         'style'           => $l->home_style,
                         'slug'            => $l->slug,
@@ -1013,7 +1009,7 @@ class AgentDataController extends Controller
                 ->orderByDesc('sysid')
                 ->limit(6)
                 ->get()
-                ->map(fn ($l) => [
+                ->pipe(fn ($c) => \App\Services\ListingPhotoUrl::prime($c))->map(fn ($l) => [
                     'id'         => $l->sysid,
                     'mls_no'     => $l->listingid,
                     'address'    => $l->streetaddress,
@@ -1025,7 +1021,7 @@ class AgentDataController extends Controller
                     'beds'       => (int) $l->bedrooms,
                     'baths'      => (float) $l->bathstotal,
                     'sqft'       => (int) str_replace(",", "", (string) ($l->livingarea_2 ?: $l->livingarea ?: "0")),
-                    'photo_url'  => (str_replace('http://', 'https://', $l->mainpicurl ?: $l->thumbnailurl ?: '') ?: null),
+                    'photo_url'  => \App\Services\ListingPhotoUrl::card($l),
                     'type'       => $l->type,
                     'style'      => $l->home_style,
                     'slug'       => $l->slug,
@@ -1058,7 +1054,7 @@ class AgentDataController extends Controller
                 ->orderByDesc('sold_date')
                 ->limit(6)
                 ->get()
-                ->map(fn ($l) => [
+                ->pipe(fn ($c) => \App\Services\ListingPhotoUrl::prime($c))->map(fn ($l) => [
                     'id'         => $l->sysid,
                     'mls_no'     => $l->listingid,
                     'address'    => $l->streetaddress,
@@ -1070,7 +1066,7 @@ class AgentDataController extends Controller
                     'beds'       => (int) $l->bedrooms,
                     'baths'      => (float) $l->bathstotal,
                     'sqft'       => (int) str_replace(",", "", (string) ($l->livingarea_2 ?: $l->livingarea ?: "0")),
-                    'photo_url'  => (str_replace('http://', 'https://', $l->mainpicurl ?: $l->thumbnailurl ?: '') ?: null),
+                    'photo_url'  => \App\Services\ListingPhotoUrl::card($l),
                     'type'       => $l->type,
                     'style'      => $l->home_style,
                     'slug'       => $l->slug,
@@ -1539,12 +1535,7 @@ class AgentDataController extends Controller
 
         $photos = [];
         try {
-            $buildingPhotos = $building->photos()->limit(12)->get();
-            foreach ($buildingPhotos as $p) {
-                if (!empty($p->image_name)) {
-                    $photos[] = 'https://media.pixilinkserver.com/upload/house/images/' . $p->image_name;
-                }
-            }
+            $photos = \App\Services\BuildingPhotoUrl::gallery($building, 12);
         } catch (\Throwable $e) {}
         if (empty($photos) && $photoUrl) {
             $photos[] = $photoUrl;
@@ -1575,7 +1566,7 @@ class AgentDataController extends Controller
                 'beds'       => (int) $l->bedrooms,
                 'baths'      => (float) $l->bathstotal,
                 'sqft'       => (int) str_replace(",", "", (string) ($l->livingarea_2 ?: $l->livingarea ?: "0")),
-                'photo_url'  => (str_replace('http://', 'https://', $l->mainpicurl ?: $l->thumbnailurl ?: '') ?: null),
+                'photo_url'  => \App\Services\ListingPhotoUrl::card($l),
                 'type'       => $l->type,
                 'style'      => $l->home_style,
                 'slug'       => $l->slug,
@@ -1607,7 +1598,7 @@ class AgentDataController extends Controller
                 ->orderBy('listprice_2')
                 ->limit(40)
                 ->get()
-                ->map($listingFormatter);
+                ->pipe(fn ($c) => \App\Services\ListingPhotoUrl::prime($c))->map($listingFormatter);
 
             // ── Recent sold listings (12 months) ─────────────────────────────
             $recentSold = Listings::withoutGlobalScopes()
@@ -1626,7 +1617,7 @@ class AgentDataController extends Controller
                 ->orderByDesc('sold_date')
                 ->limit(20)
                 ->get()
-                ->map($listingFormatter);
+                ->pipe(fn ($c) => \App\Services\ListingPhotoUrl::prime($c))->map($listingFormatter);
         }
 
         // ── Parse amenities and maintenance fee includes ──────────────────
@@ -3202,7 +3193,7 @@ class AgentDataController extends Controller
             ->orderByDesc('sysid')
             ->limit(12)
             ->get()
-            ->map(fn ($l) => [
+            ->pipe(fn ($c) => \App\Services\ListingPhotoUrl::prime($c))->map(fn ($l) => [
                 'id'         => $l->sysid,
                 'mls_no'     => $l->listingid,
                 'address'    => $l->streetaddress,
@@ -3214,7 +3205,7 @@ class AgentDataController extends Controller
                 'beds'       => (int) $l->bedrooms,
                 'baths'      => (float) $l->bathstotal,
                 'sqft'       => (int) str_replace(",", "", (string) ($l->livingarea_2 ?: $l->livingarea ?: "0")),
-                'photo_url'  => (str_replace('http://', 'https://', $l->mainpicurl ?: $l->thumbnailurl ?: '') ?: null),
+                'photo_url'  => \App\Services\ListingPhotoUrl::card($l),
                 'type'       => $l->type,
                 'style'      => $l->home_style,
                 'slug'       => $l->slug,
@@ -3232,7 +3223,7 @@ class AgentDataController extends Controller
             ->orderByDesc('sold_date')
             ->limit(20)
             ->get()
-            ->map(fn ($l) => [
+            ->pipe(fn ($c) => \App\Services\ListingPhotoUrl::prime($c))->map(fn ($l) => [
                 'id'         => $l->sysid,
                 'mls_no'     => $l->listingid,
                 'address'    => $l->streetaddress,
@@ -3244,7 +3235,7 @@ class AgentDataController extends Controller
                 'beds'       => (int) $l->bedrooms,
                 'baths'      => (float) $l->bathstotal,
                 'sqft'       => (int) str_replace(",", "", (string) ($l->livingarea_2 ?: $l->livingarea ?: "0")),
-                'photo_url'  => (str_replace('http://', 'https://', $l->mainpicurl ?: $l->thumbnailurl ?: '') ?: null),
+                'photo_url'  => \App\Services\ListingPhotoUrl::card($l),
                 'type'       => $l->type,
                 'style'      => $l->home_style,
                 'slug'       => $l->slug,
@@ -3273,7 +3264,7 @@ class AgentDataController extends Controller
             'beds'       => (int) $l->bedrooms,
             'baths'      => (float) $l->bathstotal,
             'sqft'       => (int) str_replace(",", "", (string) ($l->livingarea_2 ?: $l->livingarea ?: "0")),
-            'photo_url'  => (str_replace('http://', 'https://', $l->mainpicurl ?: $l->thumbnailurl ?: '') ?: null),
+            'photo_url'  => \App\Services\ListingPhotoUrl::card($l),
             'type'       => $l->type,
             'style'      => $l->home_style,
             'slug'       => $l->slug,
@@ -3547,12 +3538,12 @@ class AgentDataController extends Controller
             ->limit(50)
             ->get();
 
-        return response()->json($rows->map(fn ($l) => [
+        return response()->json(\App\Services\ListingPhotoUrl::prime($rows)->map(fn ($l) => [
             'id' => $l->sysid, 'mls_no' => $l->listingid, 'address' => $l->streetaddress,
             'city' => $l->city, 'subarea' => $l->subarea, 'status' => $l->status,
             'list_price' => (int) $l->listprice_2, 'sold_price' => $l->soldprice_2 ? (int) $l->soldprice_2 : null,
             'beds' => (int) $l->bedrooms, 'baths' => (float) $l->bathstotal, 'sqft' => (int) str_replace(",", "", (string) ($l->livingarea_2 ?: $l->livingarea ?: "0")),
-            'photo_url' => $l->mainpicurl ?: $l->thumbnailurl ?: null, 'type' => $l->type, 'style' => null,
+            'photo_url' => \App\Services\ListingPhotoUrl::card($l), 'type' => $l->type, 'style' => null,
             'slug' => $l->slug, 'dom' => null, 'sold_date' => $l->sold_date,
         ]));
     }
@@ -5319,7 +5310,7 @@ class AgentDataController extends Controller
             'remarks'     => $l->remarks,
             'features'    => $l->features,
             'amenity'     => $l->amenity,
-            'photo_url'   => $l->mainpicurl ?: null,
+            'photo_url'   => \App\Services\ListingPhotoUrl::card($l),
             'slug'        => $l->slug,
             'ai_tags'     => $tagsMap[(string) $l->id] ?? [],
         ];
@@ -5475,7 +5466,7 @@ class AgentDataController extends Controller
         return response()->json([
             'persona'  => $persona,
             'tags'     => $tags,
-            'listings' => $listings->map(function ($l) use ($tagsMap) {
+            'listings' => \App\Services\ListingPhotoUrl::prime($listings)->map(function ($l) use ($tagsMap) {
                 return [
                     'id'          => (string) $l->id,
                     'listingid'   => $l->listingid,
@@ -5487,7 +5478,7 @@ class AgentDataController extends Controller
                     'baths'       => $l->bathstotal !== null ? (float) $l->bathstotal : null,
                     'price'       => $l->listprice_2 ? (int) $l->listprice_2 : null,
                     'sqft'        => $l->livingarea_2 ? (int) $l->livingarea_2 : null,
-                    'photo_url'   => $l->mainpicurl ?: null,
+                    'photo_url'   => \App\Services\ListingPhotoUrl::card($l),
                     'slug'        => $l->slug ?: $l->listingid,
                     'ai_tags'     => $tagsMap[(string) $l->id] ?? [],
                 ];
@@ -6851,7 +6842,7 @@ class AgentDataController extends Controller
             }
             $rows = $q->orderBy($orderCol, 'desc')->limit($limit)->get();
 
-            return $rows->map(fn ($l) => [
+            return \App\Services\ListingPhotoUrl::prime($rows)->map(fn ($l) => [
                 'id'         => $l->sysid,
                 'mls_no'     => $l->listingid,
                 'address'    => $l->streetaddress,
@@ -6863,7 +6854,7 @@ class AgentDataController extends Controller
                 'beds'       => (int) $l->bedrooms,
                 'baths'      => (float) $l->bathstotal,
                 'sqft'       => (int) str_replace(',', '', (string) ($l->livingarea_2 ?: $l->livingarea ?: '0')),
-                'photo_url'  => $l->mainpicurl ?: $l->thumbnailurl ?: null,
+                'photo_url'  => \App\Services\ListingPhotoUrl::card($l),
                 'type'       => $l->type,
                 'style'      => $l->home_style,
                 'slug'       => $l->slug,
@@ -8121,7 +8112,7 @@ class AgentDataController extends Controller
                            'listingtype', 'bedrooms', 'bathstotal', 'livingarea', 'livingarea_2',
                            'mainpicurl', 'thumbnailurl']);
 
-                foreach ($rows as $r) {
+                foreach (\App\Services\ListingPhotoUrl::prime($rows) as $r) {
                     $allItems[] = [
                         'role'            => 'listing',
                         'mls_id'          => $r->listingid,
@@ -8133,7 +8124,7 @@ class AgentDataController extends Controller
                         'beds'            => $r->bedrooms ? (int) $r->bedrooms : null,
                         'baths'           => $r->bathstotal ? (float) $r->bathstotal : null,
                         'sqft'            => (int) str_replace(',', '', (string) ($r->livingarea_2 ?: $r->livingarea ?: '0')) ?: null,
-                        'photo_url'       => (str_replace('http://', 'https://', $r->mainpicurl ?: $r->thumbnailurl ?: '') ?: null),
+                        'photo_url'       => \App\Services\ListingPhotoUrl::card($r),
                         'is_private_sale' => false,
                         '_sort'           => $r->sold_date ?? '1970-01-01',
                     ];
@@ -8157,7 +8148,7 @@ class AgentDataController extends Controller
                     ->get(['listingid', 'streetaddress', 'city', 'soldprice_2', 'sold_date',
                            'listingtype', 'bedrooms', 'bathstotal', 'livingarea', 'livingarea_2',
                            'mainpicurl', 'thumbnailurl']);
-                foreach ($listings as $l) {
+                foreach (\App\Services\ListingPhotoUrl::prime($listings) as $l) {
                     $mlsDetails[$l->listingid] = $l;
                 }
             }
@@ -8192,7 +8183,7 @@ class AgentDataController extends Controller
                         'beds'            => $l->bedrooms ? (int) $l->bedrooms : null,
                         'baths'           => $l->bathstotal ? (float) $l->bathstotal : null,
                         'sqft'            => (int) str_replace(',', '', (string) ($l->livingarea_2 ?: $l->livingarea ?: '0')) ?: null,
-                        'photo_url'       => (str_replace('http://', 'https://', $l->mainpicurl ?: $l->thumbnailurl ?: '') ?: null),
+                        'photo_url'       => \App\Services\ListingPhotoUrl::card($l),
                         'is_private_sale' => false,
                         '_sort'           => $l->sold_date ?? '1970-01-01',
                     ];
@@ -8359,6 +8350,7 @@ class AgentDataController extends Controller
             ]);
 
         [$offices, $agents] = $this->bridgeAttribution($rows);
+        \App\Services\ListingPhotoUrl::prime($rows->map(fn ($r) => (object) ['listingid' => $r->ListingId]));
 
         return response()->json([
             'label'    => $row->label,
@@ -8383,9 +8375,8 @@ class AgentDataController extends Controller
                 // search results, not only on the detail page.
                 'listed_by'       => $offices[$r->ListOfficeKey] ?? null,
                 'listed_by_agent' => $agents[$r->ListAgentKey] ?? null,
-                // bridge_vancouver carries no photo column; the existing media
-                // host serves by MLS number using the same convention as listings.
-                'photo_url'  => $this->bridgePhotoUrl($r->ListingId),
+                // bridge_vancouver carries no photo column: first boards.listing_images photo by MLS number.
+                'photo_url'  => \App\Services\ListingPhotoUrl::forMls($r->ListingId),
             ])->all(),
         ]);
     }
@@ -8432,17 +8423,5 @@ class AgentDataController extends Controller
             : [];
 
         return [$offices, $agents];
-    }
-
-    /** First photo for a bridge listing, by MLS number. */
-    private function bridgePhotoUrl(?string $mls): ?string
-    {
-        $mls = trim((string) $mls);
-        if ($mls === '' || strlen($mls) < 8) return null;
-        // R3119351 -> R/311/93/51/R3119351-1.jpg
-        $d = substr($mls, 1);
-        return 'https://media.pixilinkserver.com/' . $mls[0]
-             . '/' . substr($d, 0, 3) . '/' . substr($d, 3, 2) . '/' . substr($d, 5, 2)
-             . '/' . $mls . '-1.jpg';
     }
 }
