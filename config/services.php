@@ -118,4 +118,10 @@ return [
         'api_key' => env('WALKSCORE_API_KEY'),
     ],
 
+    // pixilink-web (Next.js) for the website.pixilink.com region previews (routes/web.php).
+    // Same box on the old server; on Coolify the sswr container's alias on the coolify network.
+    'nextjs' => [
+        'url' => env('NEXTJS_URL', 'http://127.0.0.1:4000'),
+    ],
+
 ];

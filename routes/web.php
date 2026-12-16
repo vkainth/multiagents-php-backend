@@ -33,7 +33,7 @@ Route::domain('website.pixilink.com')->group(function () {
     $proxyToNextjs = function (\Illuminate\Http\Request $request) {
         $path = '/' . ltrim($request->path(), '/');
         $query = $request->getQueryString();
-        $url = 'http://127.0.0.1:4000' . $path . ($query ? '?' . $query : '');
+        $url = rtrim(config('services.nextjs.url'), '/') . $path . ($query ? '?' . $query : '');
 
         // Method and body are forwarded, not just the path. This proxy was GET-only, so
         // every POST endpoint a region preview needs — the contact form, the funnel
