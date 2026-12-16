@@ -298,7 +298,7 @@ class AgentDataController extends Controller
         }
 
         // Exclude listings with no photos - prevents blank cards in all grids.
-        $q->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')");
+        $q->whereRaw(\App\Services\ListingPhotoUrl::hasPhotoSql());
 
         // Sort by displayable columns. Supports both legacy single-token values
         // (newest/beds/dom/price_asc/price_desc) and explicit <field>_<dir> keys
@@ -373,19 +373,26 @@ class AgentDataController extends Controller
             // Wrapped: MySQL raises an error rather than ignoring the hint if idx_comps is
             // ever dropped, and this is the hottest query on the platform — it must degrade
             // to "slow" and not to "every listing page 500s".
-            $total = null;
-            if (! $allSearch) {
-                try {
-                    $total = (clone $q)->from(DB::raw('`listings` FORCE INDEX (idx_comps)'))->count();
-                } catch (\Throwable $e) {
-                    \Illuminate\Support\Facades\Log::warning('idx_comps hint failed, falling back', [
-                        'error' => $e->getMessage(),
-                    ]);
+            //
+            // Cached 30 min: the listing_images photo test (ListingPhotoUrl::hasPhotoSql)
+            // makes the Sold count ~2s, and a slightly stale total is harmless. [2026-12-16]
+            $countKey = 'listings_count_v1_' . md5((clone $q)->reorder()->toSql() . '|' . json_encode($q->getBindings()));
+            $total = Cache::remember($countKey, 1800, function () use ($q, $allSearch) {
+                $total = null;
+                if (! $allSearch) {
+                    try {
+                        $total = (clone $q)->from(DB::raw('`listings` FORCE INDEX (idx_comps)'))->count();
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::warning('idx_comps hint failed, falling back', [
+                            'error' => $e->getMessage(),
+                        ]);
+                    }
                 }
-            }
-            if ($total === null) {
-                $total = (clone $q)->count();
-            }
+                if ($total === null) {
+                    $total = (clone $q)->count();
+                }
+                return $total;
+            });
 
             // The page of rows, not just the count, degenerates the same way when a suite
             // filter is on: `sysid IN (subquery)` plus ORDER BY list_date made MySQL walk
@@ -3189,7 +3196,7 @@ class AgentDataController extends Controller
             ->whereIn('subarea', $querySubareas)
             ->where('status', 'Active')
             ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','home_style'])
-            ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
+            ->whereRaw(\App\Services\ListingPhotoUrl::hasPhotoSql())
             ->orderByDesc('sysid')
             ->limit(12)
             ->get()
@@ -3219,7 +3226,7 @@ class AgentDataController extends Controller
             ->whereNotNull('sold_date')
             ->whereNotNull('soldprice_2')->where('soldprice_2', '>', 0)
             ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','soldprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','home_style','sold_date'])
-            ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
+            ->whereRaw(\App\Services\ListingPhotoUrl::hasPhotoSql())
             ->orderByDesc('sold_date')
             ->limit(20)
             ->get()
@@ -3310,7 +3317,7 @@ class AgentDataController extends Controller
                 ->whereIn('type', $group['types'])
                 ->where('status', 'Active')
                 ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','home_style'])
-                ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
+                ->whereRaw(\App\Services\ListingPhotoUrl::hasPhotoSql())
                 ->orderByDesc('sysid')
                 ->limit(4)
                 ->get()
@@ -3323,7 +3330,7 @@ class AgentDataController extends Controller
                 ->whereNotNull('sold_date')
                 ->whereNotNull('soldprice_2')->where('soldprice_2', '>', 0)
                 ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','soldprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','home_style','sold_date'])
-                ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
+                ->whereRaw(\App\Services\ListingPhotoUrl::hasPhotoSql())
                 ->orderByDesc('sold_date')
                 ->limit(4)
                 ->get()
@@ -3533,7 +3540,7 @@ class AgentDataController extends Controller
             ->where('status', 'Sold')
             ->whereNotNull('sold_date')
             ->select(['sysid','listingid','streetaddress','city','subarea','status','listprice_2','soldprice_2','bedrooms','bathstotal','livingarea','livingarea_2','mainpicurl','thumbnailurl','slug','type','sold_date'])
-            ->whereRaw("(mainpicurl <> '' OR thumbnailurl <> '')")
+            ->whereRaw(\App\Services\ListingPhotoUrl::hasPhotoSql())
             ->orderByDesc('sold_date')
             ->limit(50)
             ->get();

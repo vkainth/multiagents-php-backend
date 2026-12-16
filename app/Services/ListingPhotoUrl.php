@@ -24,6 +24,19 @@ class ListingPhotoUrl
         return (bool) config('listing_sources.image_server', false);
     }
 
+    /**
+     * WHERE clause (on boards.listings) for "this listing has a photo to show". The old
+     * mainpicurl/thumbnailurl columns come from the legacy feed, which lags on new listings
+     * and points at the old image server, so once that is off the test is listing_images.
+     */
+    public static function hasPhotoSql(): string
+    {
+        if (self::imageServerEnabled()) {
+            return "(mainpicurl <> '' OR thumbnailurl <> '')";
+        }
+        return 'EXISTS (SELECT 1 FROM listing_images li WHERE li.listingid = listings.listingid)';
+    }
+
     /** Batch-load the first photo of every row (anything with ->listingid). Returns the rows. */
     public static function prime($rows)
     {
